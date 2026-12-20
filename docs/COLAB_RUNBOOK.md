@@ -225,3 +225,86 @@ Run it from the project directory (cell 5 already `chdir`s there). Keep it on on
 `!` command with a backslash continuation does not work in IPython. Expect a
 `predictor_report.json` with `n_splits`, `regressor_params` and out-of-fold scores, then the
 `source_only` metrics table.
+
+---
+
+## 8. Re-run the pilot with the 0.05 threshold floor (pilot_v2)
+
+The first pilot locked its threshold at 0.51 because the search started at 0.50, and it did
+not save `calibration_predictions.json`. Commit `4094ce0` lowered the floor to 0.05 and
+saves the calibration predictions. The pilot results in
+`outputs/experiments/20261124-220803_pilot` are therefore from the old floor. Keep them and
+run a second pilot with a new tag; the new run also gets a new baseline gate tag.
+
+The source checkpoint is already trained and verified, so **no detector training is needed**.
+Only the acquisition experiment runs (source_only control + five 500-update branches).
+
+### Upload first
+
+Copy the current repo over the Drive copy (`midogcx_project/`), at least:
+`midogcx/`, `scripts/`, `configs/`, `tests/`, `outputs/metadata/normalization.json`,
+`data/metadata/`, `data/splits/`. Cell 5 checks the manifest and stops on any difference.
+A doc or notebook edit does not change the manifest, so `write_notebook_manifest.py` is
+not needed for this rerun. Upload `notebooks/colab_pipeline.ipynb` too, to get the new
+cell 17 and cell 18.
+
+### Notebook settings
+
+- Runtime: **T4 GPU** (cell 2 shows the GPU name; cell 3 picks `DEVICE = cuda`).
+- Cell 14: leave `RETRAIN_BASELINE = False`; cell 15 reuses
+  `outputs/runs/source_baseline/checkpoint.pth`.
+- Cell 17: `GATE_TAG = "baseline_gate_v2"` (new gate with the 0.05 floor).
+- Cell 18: `PILOT_TAG = "pilot_v2"`. The cell checks for a GPU first and stops
+  before starting if none is attached. It prints the threshold search range and
+  stops if the floor is not 0.05. It passes `--resume`, so a re-run continues the
+  newest `pilot_v2` run from its last finished step.
+- Cell 21: leave `RUN_SECOND_SEED = False` for this run.
+- Cell 23: copies the new run to Drive `midogcx_results/` and skips checkpoints.
+
+**Runtime > Run all** works. Cell 17 skips only when a gate with the *new* tag already
+exists. Cell 18 resumes the newest `pilot_v2` run: finished steps (threshold,
+predictors, selections, `source_only`, finished branches) are reused, and only the
+unfinished branch is redone. The old `pilot` and old gate do not block them. To start
+a fresh `pilot_v2` run, delete the old `*_pilot_v2` directory or run the script
+without `--resume`.
+
+### Exact command (if run from a Colab terminal cell instead)
+
+```bash
+cd /content/drive/MyDrive/midogcx_project && MIDOG_DATA_ROOT=/content/midogpp_data python scripts/run_acquisition_experiment.py --checkpoint outputs/runs/source_baseline/checkpoint.pth --tag pilot_v2 --device cuda
+```
+
+Keep it on one line. To override the floor explicitly (same value as `base.yaml`), add
+`--set evaluation.threshold_search.start=0.05` as separate argv items; do not put several
+`--set key=value` tokens in one string.
+
+Expected cost: the pilot took about 40 min on a T4 (five branches at ~4.5 s/update plus
+inference); expect a similar time.
+
+### What to check when it finishes
+
+1. `outputs/experiments/<timestamp>_pilot_v2/` exists and has `comparison.csv`,
+   `threshold.json`, `calibration_predictions.json`, `predictor_report.json`,
+   `ranking_overlap.json`, `paired_comparisons.json` and `metrics/` with six method files.
+2. `config.json` has `config.fingerprint` matching the shipped `base.yaml`, and
+   `config.evaluation.threshold_search.start` is `0.05`.
+3. `threshold.json`: `search_range` starts at `0.05`. Is `best_threshold` now **above** 0.05
+   (interior of the grid) rather than pinned at the floor? Check precision and recall at
+   that threshold. If it is pinned at 0.05, the search is still too narrow; do not report it
+   as a result.
+4. `calibration_predictions.json` exists. This makes the sweep reproducible offline.
+5. Six methods in `comparison.csv`, same 10 `target_assess` specimens, each with F1, MAE,
+   signed bias and MAE CI. All gains are computed against `source_only` at the **same**
+   locked threshold.
+6. `paired_comparisons.json`: check the ΔF1 and ΔMAE CIs for each strategy vs `source_only`.
+7. `metrics/*.json`: `score_threshold` is the new locked threshold; check recall is no
+   longer near zero, and the bias is still negative (under-count).
+8. `predictor_report.json`: `n_splits`, `n_groups` and out-of-fold Spearman. Weak ranking
+   quality is still expected (pilot was 0.12 and 0.19).
+9. `ranking_overlap.json`: the five strategies used the same pool and the same budget
+   (tiny spread in `used_mm2`).
+10. `baseline_gate_v2` exists and its `source_only` metrics use the new threshold. Only then
+    compare branches.
+11. Cell 23 archived the run to `MyDrive/midogcx_results/`.
+12. Update `PROJECT_STATUS.md` with the new numbers and copy the run to the local repo.
+

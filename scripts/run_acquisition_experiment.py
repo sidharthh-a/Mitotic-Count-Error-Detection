@@ -40,7 +40,7 @@ from midogcx.config import (
 )
 from midogcx.data.dataset import items_from_regions
 from midogcx.data.metadata import build_index
-from midogcx.data.patches import regions_from_frame
+from midogcx.data.patches import Region, regions_from_frame
 from midogcx.evaluation.evaluate import (
     SlidePrediction,
     evaluate_specimens,
@@ -51,6 +51,7 @@ from midogcx.evaluation.metrics import paired_comparison, metrics_table
 from midogcx.evaluation.nms import nms_keep
 from midogcx.inference.sliding_window import predict_regions, predict_slide
 from midogcx.models.detector import DetectorConfig, load_checkpoint
+from midogcx.models.error_predictor import RegionRegressor
 from midogcx.selection.budget import (
     assert_disjoint_regions,
     budget_from_fraction,
@@ -72,6 +73,30 @@ def _thresholds(cfg: dict) -> list[float]:
     return [round(float(t), 4) for t in np.arange(float(s["start"]), float(s["stop"]) + 1e-9, float(s["step"]))]
 
 
+def _resume_run_dir(outputs_root: Path, tag: str, explicit: str | None) -> Path:
+    """Pick the run directory to resume: an explicit path, else the newest one with ``tag``."""
+    if explicit:
+        run_dir = Path(explicit)
+        if not run_dir.is_absolute():
+            run_dir = Path.cwd() / run_dir
+        if not (run_dir / "config.json").is_file():
+            raise SystemExit(f"--resume: no run config (config.json) at {run_dir}")
+        return run_dir
+    candidates = [
+        p
+        for p in (outputs_root / "experiments").glob(f"*_{tag}")
+        if (p / "config.json").is_file()
+    ]
+    if not candidates:
+        raise SystemExit(
+            f"--resume: no existing run with tag {tag!r} under {outputs_root / 'experiments'}; "
+            "run without --resume to start a new one"
+        )
+    # Run directories start with a YYYYMMDD-HHMMSS stamp, so the name picks the newest
+    # created run without depending on filesystem mtime.
+    return max(candidates, key=lambda p: p.name)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--config", default=None)
@@ -85,6 +110,17 @@ def main(argv: list[str] | None = None) -> int:
         "--stop-after-control",
         action="store_true",
         help="evaluate the unadapted source_only control and stop (baseline gate)",
+    )
+    ap.add_argument(
+        "--resume",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="RUN_DIR",
+        help="resume an interrupted run: reuse every finished step (threshold, predictors, "
+        "selections, source_only, finished branches) and redo only unfinished work. "
+        "With no value, resume the newest run directory with this --tag; pass a path to "
+        "pick one. The config fingerprint and checkpoint must match the saved run.",
     )
     args = ap.parse_args(argv)
 
@@ -107,9 +143,37 @@ def main(argv: list[str] | None = None) -> int:
     norm = load_json(resolve_path(cfg, "paths.normalization"))
     spacing = _spacing_table(resolve_path(cfg, "paths.regions"))
 
-    run_dir = create_run_dir(resolve_path(cfg, "project.outputs") / "experiments", args.tag)
-    save_json({"config": cfg, "fingerprint": config_fingerprint(cfg), "checkpoint": args.checkpoint}, run_dir / "config.json")
-    log.info("run directory: %s (device=%s)", run_dir, device)
+    outputs_root = resolve_path(cfg, "project.outputs")
+    fingerprint = config_fingerprint(cfg)
+    if args.resume is not None:
+        run_dir = _resume_run_dir(outputs_root, args.tag, args.resume)
+        saved = load_json(run_dir / "config.json")
+        if saved.get("fingerprint") != fingerprint:
+            raise SystemExit(
+                f"cannot resume {run_dir}: its config fingerprint {saved.get('fingerprint')} "
+                f"does not match the current config {fingerprint}"
+            )
+        if str(saved.get("checkpoint")) != str(args.checkpoint):
+            raise SystemExit(
+                f"cannot resume {run_dir}: its checkpoint {saved.get('checkpoint')} "
+                f"does not match --checkpoint {args.checkpoint}"
+            )
+        saved_device = saved.get("device")
+        if saved_device != device:
+            log.warning(
+                "resume: this run started on device %r but resumes on %r; finished steps "
+                "keep the results computed on the old device",
+                saved_device,
+                device,
+            )
+        log.info("resuming run directory: %s (device=%s)", run_dir, device)
+    else:
+        run_dir = create_run_dir(outputs_root / "experiments", args.tag)
+        save_json(
+            {"config": cfg, "fingerprint": fingerprint, "checkpoint": args.checkpoint, "device": device},
+            run_dir / "config.json",
+        )
+        log.info("run directory: %s (device=%s)", run_dir, device)
 
     infer_cfg = cfg["inference"]
     eval_cfg = cfg["evaluation"]
@@ -127,114 +191,146 @@ def main(argv: list[str] | None = None) -> int:
     # ---- 1. Source model, and a threshold chosen on calibration specimens only --------
     model, payload = load_checkpoint(args.checkpoint, device=device)
     calib_ids = cohort.roles.get("source_calib", [])
-    log.info("calibrating threshold on %d source calibration specimens ...", len(calib_ids))
-    calib_preds = _predict_slides(model, calib_ids, data_root, infer_cfg, norm, device, log)
-    threshold_info = select_threshold(
-        calib_preds,
-        calib_ids,
-        gt_fn=lambda sid: index.positives(sid),
-        spacing=spacing,
-        thresholds=_thresholds(cfg),
-        nms_radius_px=float(infer_cfg["nms_radius_px"]),
-        match_radius_um=float(eval_cfg["match_radius_um"]),
-    )
-    threshold = float(threshold_info["best_threshold"])
-    save_json(threshold_info, run_dir / "threshold.json")
-    # Calibration slides are never scored again, so their raw predictions are saved here:
-    # the sweep in threshold.json can then be recomputed at any range without a GPU, and a
-    # reader can confirm the selected threshold came from source_calib and not from target.
-    save_predictions(list(calib_preds.values()), run_dir / "calibration_predictions.json")
-    log.info("locked threshold %.2f (pooled F1 on calibration specimens)", threshold)
+    threshold_file = run_dir / "threshold.json"
+    calib_file = run_dir / "calibration_predictions.json"
+    if threshold_file.is_file() and calib_file.is_file():
+        threshold_info = load_json(threshold_file)
+        threshold = float(threshold_info["best_threshold"])
+        log.info("resume: reusing locked threshold %.2f from %s", threshold, run_dir.name)
+    else:
+        log.info("calibrating threshold on %d source calibration specimens ...", len(calib_ids))
+        calib_preds = _predict_slides(model, calib_ids, data_root, infer_cfg, norm, device, log)
+        threshold_info = select_threshold(
+            calib_preds,
+            calib_ids,
+            gt_fn=lambda sid: index.positives(sid),
+            spacing=spacing,
+            thresholds=_thresholds(cfg),
+            nms_radius_px=float(infer_cfg["nms_radius_px"]),
+            match_radius_um=float(eval_cfg["match_radius_um"]),
+        )
+        threshold = float(threshold_info["best_threshold"])
+        save_json(threshold_info, run_dir / "threshold.json")
+        # Calibration slides are never scored again, so their raw predictions are saved here:
+        # the sweep in threshold.json can then be recomputed at any range without a GPU, and a
+        # reader can confirm the selected threshold came from source_calib and not from target.
+        save_predictions(list(calib_preds.values()), run_dir / "calibration_predictions.json")
+        log.info("locked threshold %.2f (pooled F1 on calibration specimens)", threshold)
 
     # ---- 2. Error-predictor supervision from an out-of-sample source cohort ------------
-    err_roles = list(acq_cfg.get("error_training_roles", ["source_calib", "source_assess"]))
-    err_regions = [r for role in err_roles for r in by_role.get(role, [])]
-    log.info("fitting acquisition predictors on %s (%d regions)", err_roles, len(err_regions))
-    err_features, err_counts, err_detections, err_groups = _region_features(
-        model, err_regions, data_root, infer_cfg, norm, device, threshold, log
+    predictor_files = (
+        run_dir / "predictor_report.json",
+        run_dir / "predictor_count_error.pkl",
+        run_dir / "predictor_learned_loss.pkl",
     )
-    regions_by_id = {r.region_id: r for r in err_regions}
-    region_losses = detector_loss_per_region(
-        model,
-        [i for i in items_from_regions(err_regions)],
-        index=index,
-        data_root=data_root,
-        normalization=norm,
-        device=device,
-    )
-    # Groups are derived from the region list itself, not from the order in which
-    # per-specimen inference happened to run: GroupKFold must split by specimen, and a
-    # misaligned group vector would silently leak specimens across folds.
-    err_groups = [r.slide_id for r in err_regions]
-    count_model, loss_model, predictor_report = fit_predictors(
-        err_features,
-        [r.region_id for r in err_regions],
-        err_counts,
-        regions_by_id,
-        region_losses,
-        groups=err_groups,
-        # The block carries both estimator hyperparameters and the CV fold count;
-        # fit_predictors separates them so n_splits never reaches the estimator.
-        params=acq_cfg.get("error_predictor", {}),
-    )
-    count_model.save(run_dir / "predictor_count_error.pkl")
-    loss_model.save(run_dir / "predictor_learned_loss.pkl")
-    save_json(predictor_report, run_dir / "predictor_report.json")
-    log.info(
-        "count-error predictor OOF spearman=%.3f mae=%.3f (in-sample spearman=%.3f)",
-        predictor_report["count_error_target"].get("oof_spearman", float("nan")),
-        predictor_report["count_error_target"].get("oof_mae", float("nan")),
-        predictor_report["count_error_target"].get("insample_spearman", float("nan")),
-    )
+    if all(p.is_file() for p in predictor_files):
+        predictor_report = load_json(predictor_files[0])
+        count_model = RegionRegressor.load(predictor_files[1])
+        loss_model = RegionRegressor.load(predictor_files[2])
+        log.info("resume: reusing fitted predictors from %s", run_dir.name)
+    else:
+        err_roles = list(acq_cfg.get("error_training_roles", ["source_calib", "source_assess"]))
+        err_regions = [r for role in err_roles for r in by_role.get(role, [])]
+        log.info("fitting acquisition predictors on %s (%d regions)", err_roles, len(err_regions))
+        err_features, err_counts, err_detections, err_groups = _region_features(
+            model, err_regions, data_root, infer_cfg, norm, device, threshold, log
+        )
+        regions_by_id = {r.region_id: r for r in err_regions}
+        region_losses = detector_loss_per_region(
+            model,
+            [i for i in items_from_regions(err_regions)],
+            index=index,
+            data_root=data_root,
+            normalization=norm,
+            device=device,
+        )
+        # Groups are derived from the region list itself, not from the order in which
+        # per-specimen inference happened to run: GroupKFold must split by specimen, and a
+        # misaligned group vector would silently leak specimens across folds.
+        err_groups = [r.slide_id for r in err_regions]
+        count_model, loss_model, predictor_report = fit_predictors(
+            err_features,
+            [r.region_id for r in err_regions],
+            err_counts,
+            regions_by_id,
+            region_losses,
+            groups=err_groups,
+            # The block carries both estimator hyperparameters and the CV fold count;
+            # fit_predictors separates them so n_splits never reaches the estimator.
+            params=acq_cfg.get("error_predictor", {}),
+        )
+        count_model.save(run_dir / "predictor_count_error.pkl")
+        loss_model.save(run_dir / "predictor_learned_loss.pkl")
+        save_json(predictor_report, run_dir / "predictor_report.json")
+        log.info(
+            "count-error predictor OOF spearman=%.3f mae=%.3f (in-sample spearman=%.3f)",
+            predictor_report["count_error_target"].get("oof_spearman", float("nan")),
+            predictor_report["count_error_target"].get("oof_mae", float("nan")),
+            predictor_report["count_error_target"].get("insample_spearman", float("nan")),
+        )
 
     # ---- 3. Unlabelled target-pool features ------------------------------------------
-    pool_features, _pool_counts, pool_detections, _pool_groups = _region_features(
-        model, pool, data_root, infer_cfg, norm, device, threshold, log
-    )
-
     # ---- 4. Selections ---------------------------------------------------------------
-    ctx = StrategyContext(
-        detections=pool_detections,
-        threshold=threshold,
-        seed=int(cfg["project"]["seed"]),
-        uncertainty_delta=float(acq_cfg["uncertainty_delta"]),
-        predictors={"count_error": count_model, "learned_loss": loss_model},
-        features=pool_features,
-    )
-    pool_by_id = {r.region_id: r for r in pool}
-    rankings, selections, budgets = {}, {}, {}
-    for name in strategies:
-        ranking = rank_regions(pool, name, ctx)
-        budget = budget_from_fraction(pool, float(acq_cfg["budget_fraction"]))
-        chosen = select_under_budget(pool_by_id, ranking, budget)
-        rankings[name] = ranking
-        selections[name] = chosen
-        budgets[name] = budget.to_dict()
-        (run_dir / "selections").mkdir(parents=True, exist_ok=True)
-        pd.DataFrame(
-            [
-                {"region_id": rid, "rank": i + 1, "score": float(score), "selected": rid in budget.admitted}
-                for i, (rid, score) in enumerate(ranking)
-            ]
-        ).to_csv(run_dir / "selections" / f"{name}.csv", index=False)
-        save_json(
-            {"strategy": name, "threshold": threshold, "budget": budget.to_dict(),
-             "selected_regions": [r.to_dict() for r in chosen]},
-            run_dir / "selections" / f"{name}.json",
+    selection_files = {name: run_dir / "selections" / f"{name}.json" for name in strategies}
+    overlap_file = run_dir / "ranking_overlap.json"
+    if overlap_file.is_file() and all(p.is_file() for p in selection_files.values()):
+        selections, budgets = {}, {}
+        for name, path in selection_files.items():
+            saved = load_json(path)
+            if float(saved["threshold"]) != threshold:
+                raise SystemExit(
+                    f"cannot resume {run_dir}: selection {name} was made at threshold "
+                    f"{saved['threshold']} but the locked threshold is {threshold}; start a fresh run"
+                )
+            selections[name] = [Region(**d) for d in saved["selected_regions"]]
+            budgets[name] = saved["budget"]
+        log.info("resume: reusing %d region selections from %s", len(strategies), run_dir.name)
+    else:
+        pool_features, _pool_counts, pool_detections, _pool_groups = _region_features(
+            model, pool, data_root, infer_cfg, norm, device, threshold, log
         )
-        log.info(
-            "%-14s selected %3d regions, %.3f mm2 (%.1f%% of budget), positives revealed=%d",
-            name,
-            len(chosen),
-            budget.used_um2 / 1e6,
-            100 * budget.utilisation,
-            sum(r.n_positives for r in chosen),
+        ctx = StrategyContext(
+            detections=pool_detections,
+            threshold=threshold,
+            seed=int(cfg["project"]["seed"]),
+            uncertainty_delta=float(acq_cfg["uncertainty_delta"]),
+            predictors={"count_error": count_model, "learned_loss": loss_model},
+            features=pool_features,
         )
+        pool_by_id = {r.region_id: r for r in pool}
+        rankings, selections, budgets = {}, {}, {}
+        for name in strategies:
+            ranking = rank_regions(pool, name, ctx)
+            budget = budget_from_fraction(pool, float(acq_cfg["budget_fraction"]))
+            chosen = select_under_budget(pool_by_id, ranking, budget)
+            rankings[name] = ranking
+            selections[name] = chosen
+            budgets[name] = budget.to_dict()
+            (run_dir / "selections").mkdir(parents=True, exist_ok=True)
+            pd.DataFrame(
+                [
+                    {"region_id": rid, "rank": i + 1, "score": float(score), "selected": rid in budget.admitted}
+                    for i, (rid, score) in enumerate(ranking)
+                ]
+            ).to_csv(run_dir / "selections" / f"{name}.csv", index=False)
+            save_json(
+                {"strategy": name, "threshold": threshold, "budget": budget.to_dict(),
+                 "selected_regions": [r.to_dict() for r in chosen]},
+                run_dir / "selections" / f"{name}.json",
+            )
+            log.info(
+                "%-14s selected %3d regions, %.3f mm2 (%.1f%% of budget), positives revealed=%d",
+                name,
+                len(chosen),
+                budget.used_um2 / 1e6,
+                100 * budget.utilisation,
+                sum(r.n_positives for r in chosen),
+            )
 
-    overlap = {
-        a: {b: ranking_overlap(rankings[a], rankings[b], k=20) for b in strategies} for a in strategies
-    }
-    save_json({"top20_overlap": overlap, "budget": budgets}, run_dir / "ranking_overlap.json")
+        overlap = {
+            a: {b: ranking_overlap(rankings[a], rankings[b], k=20) for b in strategies} for a in strategies
+        }
+        save_json({"top20_overlap": overlap, "budget": budgets}, run_dir / "ranking_overlap.json")
 
     if args.dry_run:
         log.info("dry run: stopping before adaptation/evaluation")
@@ -247,16 +343,23 @@ def main(argv: list[str] | None = None) -> int:
     metrics_dir = run_dir / "metrics"
     metrics_dir.mkdir(exist_ok=True)
 
-    log.info("evaluating source_only control on %d assessment specimens ...", len(assess_ids))
-    source_preds = _predict_slides(model, assess_ids, data_root, infer_cfg, norm, device, log)
-    results["source_only"] = evaluate_specimens(
-        source_preds, assess_ids, gt_fn=lambda s: gts[s], spacing=spacing,
-        score_threshold=threshold, nms_radius_px=float(infer_cfg["nms_radius_px"]),
-        match_radius_um=float(eval_cfg["match_radius_um"]),
-        n_boot=int(eval_cfg["bootstrap_samples"]), seed=int(cfg["project"]["seed"]),
-    )
-    save_predictions(list(source_preds.values()), metrics_dir / "source_only_predictions.json")
-    save_json(results["source_only"], metrics_dir / "source_only.json")
+    source_metrics = metrics_dir / "source_only.json"
+    source_pred_file = metrics_dir / "source_only_predictions.json"
+    if source_metrics.is_file() and source_pred_file.is_file():
+        results["source_only"] = load_json(source_metrics)
+        _check_saved_threshold(results["source_only"], threshold, run_dir, "source_only")
+        log.info("resume: reusing source_only evaluation from %s", run_dir.name)
+    else:
+        log.info("evaluating source_only control on %d assessment specimens ...", len(assess_ids))
+        source_preds = _predict_slides(model, assess_ids, data_root, infer_cfg, norm, device, log)
+        results["source_only"] = evaluate_specimens(
+            source_preds, assess_ids, gt_fn=lambda s: gts[s], spacing=spacing,
+            score_threshold=threshold, nms_radius_px=float(infer_cfg["nms_radius_px"]),
+            match_radius_um=float(eval_cfg["match_radius_um"]),
+            n_boot=int(eval_cfg["bootstrap_samples"]), seed=int(cfg["project"]["seed"]),
+        )
+        save_predictions(list(source_preds.values()), metrics_dir / "source_only_predictions.json")
+        save_json(results["source_only"], metrics_dir / "source_only.json")
 
     if args.stop_after_control:
         # Gate before spending GPU time on any adaptation branch: an unadapted control
@@ -276,6 +379,13 @@ def main(argv: list[str] | None = None) -> int:
         chosen = selections[name]
         if not chosen:
             log.warning("%s selected no regions; skipping", name)
+            continue
+        branch_metrics = metrics_dir / f"{name}.json"
+        branch_preds_file = metrics_dir / f"{name}_predictions.json"
+        if branch_metrics.is_file() and branch_preds_file.is_file():
+            results[name] = load_json(branch_metrics)
+            _check_saved_threshold(results[name], threshold, run_dir, name)
+            log.info("resume: reusing finished branch %s", name)
             continue
         log.info("adapting for %s (%d regions, %d updates) ...", name, len(chosen), branch_updates)
         branch_model, _ = load_checkpoint(args.checkpoint, device=device)  # fresh copy
@@ -330,6 +440,16 @@ def main(argv: list[str] | None = None) -> int:
     print("\n" + table.to_string(index=False))
     log.info("wrote results to %s", run_dir)
     return 0
+
+
+def _check_saved_threshold(metrics: dict, threshold: float, run_dir: Path, name: str) -> None:
+    """Refuse to mix a saved evaluation scored at another threshold into this run."""
+    saved = metrics.get("score_threshold")
+    if saved is not None and float(saved) != threshold:
+        raise SystemExit(
+            f"cannot resume {run_dir}: {name} was scored at threshold {saved} "
+            f"but the locked threshold is {threshold}; start a fresh run"
+        )
 
 
 def _as_metrics(agg: dict):

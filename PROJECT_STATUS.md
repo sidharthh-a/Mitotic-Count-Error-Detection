@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 9 November 2026. Update this file at the end of every working session.
+Last updated: 20 December 2026. Update this file at the end of every working session.
 
 ---
 
@@ -164,9 +164,31 @@ or a CPU throughput measurement.
 
 ## Experiment status
 
-No acquisition experiment has been run on real specimens. `run_acquisition_experiment.py`
-is implemented, and its selection/budget arithmetic is verified against the frozen grid with
-synthetic detections, but no real predictions exist.
+### Count-error pilot v2 — finished on Colab (20 December 2026)
+
+Run `20261219-193250_pilot_v2`, 10 `target_assess` specimens, T4 GPU, config
+fingerprint `f6090531…`, threshold 0.51 chosen on `source_calib` (search 0.05–0.99).
+The run was stopped mid-way and resumed with `--resume`; all five branches, the
+`source_only` control and the paired statistics are complete and archived to Drive
+`midogcx_results/20261219-193250_pilot_v2` (no checkpoints in the archive).
+
+| Method | F1 | MAE | Bias | ΔF1 vs source_only (95% CI) |
+|---|---:|---:|---:|---|
+| learned_loss | 0.361 | 9.7 | −9.7 | +0.281 [0.151, 0.417] |
+| count_error | 0.332 | 10.7 | −10.7 | +0.229 [0.102, 0.375] |
+| uncertainty | 0.234 | 10.2 | −10.2 | +0.110 [0.029, 0.227] |
+| density | 0.225 | 8.7 | −7.5 | +0.111 [0.053, 0.173] |
+| source_only | 0.167 | 12.0 | −12.0 | — |
+| random | 0.059 | 15.4 | −15.4 | −0.059 [−0.141, 0.000] |
+
+All 12 output checks passed (six methods, threshold range, calibration predictions,
+OOF + in-sample predictor report, top-20 ranking overlap, five selections, six metric
+files with per-specimen rows and CIs, six prediction files, five paired comparisons,
+no NaN, archive without checkpoints).
+
+Earlier pilot `20261124-220803_pilot` (threshold 0.51): learned_loss 0.350, count_error
+0.319, uncertainty 0.244, density 0.164, source_only 0.167, random 0.091. The order of
+the top two methods is the same; random drops and density rises in the new run.
 
 ## Baseline-gate fix (9 November 2026)
 
