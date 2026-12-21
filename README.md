@@ -29,40 +29,39 @@ Read this before quoting anything.
 | Specimen images downloaded | **55/55**, 7.6 GiB at `C:/midogpp_data` (outside the project drive) |
 | Frozen region grid | **2,395 regions**, verified reproducible |
 | Pre-training readiness gate | **17/17 checks passed** — `EXPERIMENTAL_READINESS_AUDIT.md` |
-| Source detector trained on real MIDOG++ data | **Yes** — 500 updates on Colab (T4), 23 November 2026 (`outputs/runs/source_baseline/checkpoint.pth`); longer 4000-update run finished 21 December 2026, selected update 3000 (see `PROJECT_STATUS.md`) |
+| Source detector trained on real MIDOG++ data | **Yes** — positive-crop 1500-update run `20261221-143224_source_cov_s20261026` finished 21 December 2026; **`checkpoint_u1000.pth` frozen as the source baseline** (see below) |
 | Acquisition experiment results | **Pilot only** — `pilot_v2` finished on Colab, 20 December 2026 (see below) |
 | Streamlit interface | **Runs**, shows the audit; detections need images + a checkpoint |
 
-**Longer baseline.** Run `20261221-080353_source_baseline_long_s20261026` trained 4000
-updates on Colab (T4) with the same recipe at batch 2. Checkpoints at 1000, 2000, 3000 and
-4000 updates were scored on source slides only, and update 3000 was selected. It did not
-improve on the 500-update baseline: `source_assess` F1 0.118 vs 0.176, `source_calib` F1
-0.216 vs 0.316. The source detector is still weak. The run is on Drive at
+**Longer baseline.** Run `20261221-143224_source_cov_s20261026` is preceded by
+`20261221-080353_source_baseline_long_s20261026`, which trained 4000 updates on Colab (T4)
+with the same recipe at batch 2. Checkpoints at 1000, 2000, 3000 and 4000 updates were
+scored on source slides only, and update 3000 was selected. It did not improve on the
+500-update baseline: `source_assess` F1 0.118 vs 0.176, `source_calib` F1 0.216 vs 0.316.
+The run is on Drive at
 `MyDrive/midogcx_project/outputs/runs/20261221-080353_source_baseline_long_s20261026`.
 
-**Positive-crop source baseline (implemented and checked, not yet run).** Diagnosis found
-that only 25 of the 178 `source_train` mitoses lie in the 745 frozen grid regions; 153 lie
-in 138 skipped low-tissue cells, and 11 of 20 slides have no positive training region.
-This is a deliberate departure from the grid-region training design. The frozen grid stays
-unchanged for evaluation, calibration, the candidate pool and the area budget. The source
-detector training set gains 178 positive-centred 512x512 crops, one per `source_train`
-mitosis, with a random +/-128 px offset chosen at sampling time. Every crop is on a
-`source_train` slide; no target data is used. The training set is 923 items (745 grid
-regions + 178 crops) and covers 178/178 mitoses.
+**Positive-crop source baseline (finished — `checkpoint_u1000.pth` frozen).** Diagnosis
+found that only 25 of the 178 `source_train` mitoses lie in the 745 frozen grid regions;
+153 lie in 138 skipped low-tissue cells, and 11 of 20 slides have no positive training
+region. The frozen grid stays unchanged for evaluation, calibration, the candidate pool
+and the area budget. The source detector training set gained 178 positive-centred 512x512
+crops (one per `source_train` mitosis, random +/-128 px jitter), for **923 training items**
+total (745 grid regions + 178 crops, 178/178 mitoses covered, no target data).
 
-The pre-training data check found a clear tissue-fraction gap: positive crops have mean
-tissue fraction 0.370 and median 0.374, against 0.610 and 0.578 for the 745 grid regions;
-87.6% of positive crops have tissue fraction below 0.5, against 0% of grid regions. The
-proposal from that check is to add low-tissue negative crops (512x512, tissue fraction
-below 0.5, no positive) in a later run. They are not in this run.
+Run `20261221-143224_source_cov_s20261026` trained 1500 updates on Colab (T4, batch 2,
+seed 20261026, 0.461 s/update, 691.1 s total) with checkpoints every 250 updates. All six
+checkpoints were scored on source slides only (`target_roles_used: []`). All three
+pre-set criteria passed for **`checkpoint_u1000.pth`** (`selected_meets_all: true`):
 
-Success criteria are fixed before the run. The selected checkpoint must reach
-`source_assess` F1 >= 0.226 and `source_calib` F1 >= 0.366 (a margin of 0.05 above the
-previous best 0.176 and 0.316), with at least 1000 raw detections on `source_assess` at the
-inference score floor 0.01. Selection also reports average precision (AP) on
-`source_assess` and on pooled `source_calib`+`source_assess`, as well as locked-threshold
-F1. The run is `source_cov`, 1500 updates with checkpoints every 250 updates; the length is
-selected on source slides only (`target_assess` is never read).
+- `source_assess` F1: **0.563** (required >= 0.226; previous best 0.176)
+- `source_calib` F1: **0.468** (required >= 0.366; previous best 0.316)
+- `source_assess` raw detections (score floor 0.01): **8,880** (required >= 1,000)
+
+At locked threshold `0.80`, `u1000` achieves `source_assess` P 0.692 / R 0.474 (27 TP,
+12 FP, 30 FN), AP 0.536, MAE 2.50, bias -2.25, and pooled calib+assess F1 0.531 (AP 0.463).
+**`checkpoint_u1000.pth` is fixed as the source baseline, chosen on source slides only, and
+may not be replaced after seeing target results.**
 
 **Pilot results.** Run `20261219-193250_pilot_v2` (threshold 0.51, 10 `target_assess`
 specimens) compared six methods: learned_loss, count_error, uncertainty, density,

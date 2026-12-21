@@ -501,3 +501,58 @@ The selected checkpoint must meet all three numbers:
 The selection output also reports AP on `source_assess` and pooled
 `source_calib`+`source_assess`, plus locked-threshold pooled F1. `target_assess` is never
 read. The script writes `selected_criteria` into `selection/selection.json`.
+
+## 12. Acquisition experiment with the frozen source_cov baseline
+
+The selected `checkpoint_u1000.pth` from the finished `source_cov` run is the frozen
+source baseline. It meets all three source-role success criteria: `source_assess` F1
+0.563, `source_calib` F1 0.468, and 8,880 raw detections on `source_assess`. Do not use
+`outputs/runs/20261221-143224_source_cov_s20261026/checkpoint.pth`; that is the final
+u1500 checkpoint, not the selected one.
+
+### Settings in cells 15, 17 and 18
+
+- Cell 15: `FROZEN_SOURCE_CKPT = "outputs/runs/20261221-143224_source_cov_s20261026/checkpoint_u1000.pth"`.
+  The cell stops if that file is missing; it does not fall back to the newest checkpoint.
+- Cell 17: `GATE_TAG = "baseline_gate_v3"`. It runs `--stop-after-control`.
+- Cell 18: `PILOT_TAG = "pilot_v3"`, `ALLOW_CPU_PILOT = False`. It passes
+  `--resume` only when a run with this tag already exists; otherwise it starts a new run.
+- Config overrides: none. `configs/base.yaml` gives five strategies, a 20% tissue-area
+  budget, 500 adaptation updates per branch, batch size 2, seed 20261026, threshold search
+  0.05-0.99 in steps of 0.01, and predictor roles `source_calib` + `source_assess`.
+  `target_assess` is used only for final scores.
+
+### Cells to run (in this order, T4 GPU runtime)
+
+| Cell | First line of the cell | What it does |
+|---|---|---|
+| 2 | `import shutil, subprocess, sys` | Shows the GPU. |
+| 3 | `# Colab already ships torch/torchvision (CUDA build) plus numpy, pandas, scipy,` | Sets `DEVICE`. |
+| 5 | `import glob, hashlib, os, shutil, subprocess, sys` | Mounts Drive, stages images, checks the code copy. |
+| 15 | `import os, torch` | Loads the frozen `checkpoint_u1000.pth`. |
+| 17 | `# GATE: evaluate the unadapted control before spending time on any branch.` | Runs the gate `baseline_gate_v3`. |
+| 18 | `# Five matched adaptation branches plus the source_only control, all on one device.` | Starts or resumes `pilot_v3`. |
+| 19 | `import glob, json, os` | Prints `comparison.csv` and the predictor report. |
+| 23 | `import glob, os, shutil` | Copies results to Drive `midogcx_results/`. |
+
+Cells 6 (`pytest -q`) and 12 (`prepare_regions.py --check`) are optional checks. Do not
+run cell 21 in this session; it is for the separate second-seed run.
+
+### Review the gate first
+
+After cell 17, read the `source_only` table. Only run cell 18 if precision, recall and F1
+are usable. A near-zero control cannot support the comparison.
+
+### Resume
+
+If the session stops, rerun cell 18. It finds the newest `*_pilot_v3` run and
+passes `--resume`, so finished steps are reused. The checkpoint path and config must match
+the saved run. To start a fresh run, delete the old `*_pilot_v3` directory first.
+
+### Upload first
+
+This change edits only the notebook (and this runbook). The notebook is excluded from the
+cell 5 manifest, so no manifest update is needed. Upload `notebooks/colab_pipeline.ipynb`
+to the Drive copy. The frozen checkpoint must already be on Drive at
+`outputs/runs/20261221-143224_source_cov_s20261026/checkpoint_u1000.pth`; it is present in
+the finished `source_cov` run folder.

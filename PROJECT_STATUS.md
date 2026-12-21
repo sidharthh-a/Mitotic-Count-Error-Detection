@@ -244,6 +244,9 @@ and `selection.csv`; `complete: true` and `target_roles_used: []`.
 
 **Frozen source baseline for the acquisition experiment:**
 `outputs/runs/20261221-143224_source_cov_s20261026/checkpoint_u1000.pth`.
+This checkpoint is fixed as the source baseline, was chosen on source slides only
+(`source_calib` threshold lock, `source_assess` selection; `target_assess` never read),
+and **may not be replaced after seeing target results**.
 
 The selection used only source slides. It locked the threshold on `source_calib` and
 scored `source_assess`. All three pre-set criteria pass for `u1000`
