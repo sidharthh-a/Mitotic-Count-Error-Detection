@@ -47,6 +47,8 @@ class TrainConfig:
     checkpoint_every: int = 0  # 0 = only at the end
     num_workers: int = 0
     replay_probability: float = 0.0  # share of batches drawn from the source domain
+    positive_crops: bool = False  # add one jittered crop per source_train positive
+    positive_crop_jitter_px: int = 128
     device: str = "cpu"
     seed: int = 0
     deterministic: bool = True
@@ -139,6 +141,7 @@ def save_resume_state(
     meta: dict | None,
     weight_checkpoint: str,
     lr_scale: float,
+    epoch: int = 0,
 ) -> Path:
     """Write everything needed to continue training at the same update.
 
@@ -167,6 +170,7 @@ def save_resume_state(
         "meta": meta or {},
         "weight_checkpoint": weight_checkpoint,
         "lr_scale": float(lr_scale),
+        "epoch": int(epoch),
     }
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -229,6 +233,7 @@ def train_detector(
     elapsed_before = 0.0
     epoch_indices: list[int] | None = None
     epoch_pos = 0
+    epoch_number = 0
 
     if resume_from is not None:
         # Continue an interrupted run at the last survival checkpoint: model weights from
@@ -270,6 +275,7 @@ def train_detector(
         epoch_pos = int(state["epoch_pos"])
         trace = list(state.get("trace", []))
         elapsed_before = float(state.get("elapsed_s", 0.0))
+        epoch_number = int(state.get("epoch", 0))
         if saved_cfg.get("device") != train_cfg.device:
             logger.warning(
                 "resuming a run trained on %r on %r; finished updates keep their original device",
@@ -284,6 +290,7 @@ def train_detector(
             _lr_lambda(update, train_cfg.warmup_updates, train_cfg.updates),
         )
 
+    dataset.set_epoch(epoch_number)
     start = time.time()
     logger.info(
         "training on %d target + %d source regions, %d updates, device=%s (starting at update %d)",
@@ -305,6 +312,8 @@ def train_detector(
                 rng,
             )
             epoch_pos = 0
+            epoch_number += 1
+            dataset.set_epoch(epoch_number)
         loader = DataLoader(
             torch.utils.data.Subset(dataset, epoch_indices[epoch_pos:]),
             batch_size=train_cfg.batch_size,
@@ -379,6 +388,7 @@ def train_detector(
                     meta=meta,
                     weight_checkpoint=ckpt_u.name,
                     lr_scale=float(scale),
+                    epoch=epoch_number,
                 )
         epoch_indices = None
         epoch_pos = 0
@@ -401,6 +411,9 @@ def train_detector(
         "seconds_per_update": round(elapsed / max(1, update), 3),
         "n_target_regions": len(target_items),
         "n_source_replay_regions": len(source_items),
+        "n_positive_items": sum(1 for it in target_items if getattr(it, "has_positive", False)),
+        "n_jittered_crop_items": sum(1 for it in target_items if getattr(it, "jitter_px", 0) > 0),
+        "positive_crops": (meta or {}).get("positive_crops", {}),
         "train_config": train_cfg.__dict__,
         "checkpoint": str(ckpt_path),
         "loss_trace": trace,

@@ -18,6 +18,7 @@ treated as confirmed background: a training item is always a fully supervised re
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,6 +43,13 @@ class TrainingItem:
     has_positive: bool
     n_positives: int = 0
     role: str = "unknown"
+    #: Positive-centred crops get a random top-left offset at sampling time. The
+    #: allowed range keeps the trigger box inside the crop and inside the image.
+    jitter_px: int = 0
+    x_min: int | None = None
+    x_max: int | None = None
+    y_min: int | None = None
+    y_max: int | None = None
 
 
 def items_from_regions(regions: list[Region]) -> list[TrainingItem]:
@@ -59,6 +67,89 @@ def items_from_regions(regions: list[Region]) -> list[TrainingItem]:
         )
         for r in regions
     ]
+
+
+def positive_crop_items(
+    index: MidogIndex,
+    slide_ids,
+    geometry: dict[int, tuple[int, int]],
+    patch_size: int = 512,
+    jitter_px: int = 128,
+    role: str = "source_train",
+) -> list[TrainingItem]:
+    """One square crop per positive annotation of the listed slides.
+
+    The nominal crop is centred on the positive box. At sampling time the top-left
+    corner moves by a random offset within ``+/- jitter_px``, clipped to the image and
+    to the range that still contains the trigger box. These crops sit outside the frozen
+    non-overlapping grid; they are used only to fit the source detector.
+    """
+    if patch_size <= 0:
+        raise ValueError("patch_size must be positive")
+    if jitter_px < 0:
+        raise ValueError("jitter_px must not be negative")
+    items: list[TrainingItem] = []
+    for sid in sorted({int(s) for s in slide_ids}):
+        if sid not in geometry:
+            raise KeyError(f"no geometry for slide {sid}")
+        width, height = int(geometry[sid][0]), int(geometry[sid][1])
+        w, h = min(int(patch_size), width), min(int(patch_size), height)
+        if w <= 0 or h <= 0:
+            continue
+        boxes = index.positive_boxes(sid)
+        for k, box in enumerate(boxes):
+            x1, y1, x2, y2 = (float(v) for v in box)
+            cx, cy = (x1 + x2) / 2.0, (y1 + y2) / 2.0
+            # Clamp the box to the image before deriving where the crop may start.
+            bx1, bx2 = max(0.0, min(x1, x2)), min(float(width), max(x1, x2))
+            by1, by2 = max(0.0, min(y1, y2)), min(float(height), max(y1, y2))
+            x_lo = max(0, int(math.ceil(bx2 - w)))
+            x_hi = min(width - w, int(math.floor(bx1)))
+            y_lo = max(0, int(math.ceil(by2 - h)))
+            y_hi = min(height - h, int(math.floor(by1)))
+            if x_lo > x_hi:  # box wider than the crop: fall back to a centred crop
+                x_lo = x_hi = min(max(int(round(cx - w / 2)), 0), width - w)
+            if y_lo > y_hi:
+                y_lo = y_hi = min(max(int(round(cy - h / 2)), 0), height - h)
+            x0 = min(max(int(round(cx - w / 2)), x_lo), x_hi)
+            y0 = min(max(int(round(cy - h / 2)), y_lo), y_hi)
+            labels = index.annotations_in_box(sid, x0, y0, w, h)
+            n_pos = max(1, int(len(labels["positive_boxes"])))
+            items.append(
+                TrainingItem(
+                    region_id=f"crop_{sid:03d}_{k:03d}_{int(round(cx))}_{int(round(cy))}",
+                    slide_id=sid,
+                    x=x0,
+                    y=y0,
+                    width=w,
+                    height=h,
+                    has_positive=n_pos > 0,
+                    n_positives=n_pos,
+                    role=role,
+                    jitter_px=int(jitter_px),
+                    x_min=int(x_lo),
+                    x_max=int(x_hi),
+                    y_min=int(y_lo),
+                    y_max=int(y_hi),
+                )
+            )
+    return items
+
+
+def jittered_origin(item: TrainingItem, idx: int, epoch: int, seed: int) -> tuple[int, int]:
+    """Deterministic sampling-time top-left corner for an item (or its fixed origin)."""
+    if item.jitter_px <= 0:
+        return int(item.x), int(item.y)
+    rng = np.random.default_rng([int(seed), int(epoch), int(idx)])
+    dx = int(rng.integers(-int(item.jitter_px), int(item.jitter_px) + 1))
+    dy = int(rng.integers(-int(item.jitter_px), int(item.jitter_px) + 1))
+    x = int(item.x) + dx
+    y = int(item.y) + dy
+    if item.x_min is not None:
+        x = min(max(x, int(item.x_min)), int(item.x_max))
+    if item.y_min is not None:
+        y = min(max(y, int(item.y_min)), int(item.y_max))
+    return x, y
 
 
 # --------------------------------------------------------------------------------------
@@ -158,28 +249,36 @@ class MitosisRegionDataset(Dataset):
         self.augment_data = augment_data
         self.seed = int(seed)
         self.enable_rotation = enable_rotation
+        self._epoch = 0
+
+    def set_epoch(self, epoch: int) -> None:
+        """Set the epoch used for sampling-time crop jitter (reproducible per epoch)."""
+        self._epoch = int(epoch)
 
     def __len__(self) -> int:
         return len(self.items)
 
-    def _read(self, item: TrainingItem) -> tuple[np.ndarray, np.ndarray]:
+    def _read(self, item: TrainingItem, x: int | None = None, y: int | None = None) -> tuple[np.ndarray, np.ndarray]:
         path = resolve_specimen_path(self.data_root, f"{item.slide_id:03d}.tiff")
         if not path.exists():
             raise FileNotFoundError(f"specimen image missing: {path}")
-        region = (item.x, item.y, item.width, item.height)
+        x = int(item.x if x is None else x)
+        y = int(item.y if y is None else y)
+        region = (x, y, item.width, item.height)
         image = read_rgb(path, region=region)
         labels = self.index.annotations_in_box(
-            item.slide_id, item.x, item.y, item.width, item.height
+            item.slide_id, x, y, item.width, item.height
         )
         boxes = labels["positive_boxes"].astype(np.float32).reshape(-1, 4)
         if len(boxes):
-            boxes = boxes - np.array([item.x, item.y, item.x, item.y], dtype=np.float32)
+            boxes = boxes - np.array([x, y, x, y], dtype=np.float32)
             boxes = _clip_boxes(boxes, image.shape[1], image.shape[0])
         return image, boxes
 
     def __getitem__(self, idx: int):
         item = self.items[idx]
-        image, boxes = self._read(item)
+        x, y = jittered_origin(item, idx, self._epoch, self.seed)
+        image, boxes = self._read(item, x, y)
 
         if self.augment_data:
             rng = np.random.default_rng(self.seed * 100003 + idx)

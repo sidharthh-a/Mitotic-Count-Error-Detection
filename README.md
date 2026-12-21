@@ -24,14 +24,45 @@ Read this before quoting anything.
 | Storage audit (65.05 GiB collection; 7.52 GiB cohort) | **Done**, exact per-specimen sizes |
 | 55-specimen cohort frozen and validated | **Done**, `data/splits/cohort_v1.json` |
 | Full pipeline code (data → detector → selection → adaptation → evaluation) | **Done** |
-| Automated tests | **117 passing** |
+| Automated tests | **124 passing** |
 | End-to-end smoke test on synthetic TIFFs | **Passes**; 4.2–7.7 s per training update on this CPU |
 | Specimen images downloaded | **55/55**, 7.6 GiB at `C:/midogpp_data` (outside the project drive) |
 | Frozen region grid | **2,395 regions**, verified reproducible |
 | Pre-training readiness gate | **17/17 checks passed** — `EXPERIMENTAL_READINESS_AUDIT.md` |
-| Source detector trained on real MIDOG++ data | **Yes** — 500 updates on Colab (T4), 23 November 2026; `outputs/runs/source_baseline/checkpoint.pth` |
+| Source detector trained on real MIDOG++ data | **Yes** — 500 updates on Colab (T4), 23 November 2026 (`outputs/runs/source_baseline/checkpoint.pth`); longer 4000-update run finished 21 December 2026, selected update 3000 (see `PROJECT_STATUS.md`) |
 | Acquisition experiment results | **Pilot only** — `pilot_v2` finished on Colab, 20 December 2026 (see below) |
 | Streamlit interface | **Runs**, shows the audit; detections need images + a checkpoint |
+
+**Longer baseline.** Run `20261221-080353_source_baseline_long_s20261026` trained 4000
+updates on Colab (T4) with the same recipe at batch 2. Checkpoints at 1000, 2000, 3000 and
+4000 updates were scored on source slides only, and update 3000 was selected. It did not
+improve on the 500-update baseline: `source_assess` F1 0.118 vs 0.176, `source_calib` F1
+0.216 vs 0.316. The source detector is still weak. The run is on Drive at
+`MyDrive/midogcx_project/outputs/runs/20261221-080353_source_baseline_long_s20261026`.
+
+**Positive-crop source baseline (implemented and checked, not yet run).** Diagnosis found
+that only 25 of the 178 `source_train` mitoses lie in the 745 frozen grid regions; 153 lie
+in 138 skipped low-tissue cells, and 11 of 20 slides have no positive training region.
+This is a deliberate departure from the grid-region training design. The frozen grid stays
+unchanged for evaluation, calibration, the candidate pool and the area budget. The source
+detector training set gains 178 positive-centred 512x512 crops, one per `source_train`
+mitosis, with a random +/-128 px offset chosen at sampling time. Every crop is on a
+`source_train` slide; no target data is used. The training set is 923 items (745 grid
+regions + 178 crops) and covers 178/178 mitoses.
+
+The pre-training data check found a clear tissue-fraction gap: positive crops have mean
+tissue fraction 0.370 and median 0.374, against 0.610 and 0.578 for the 745 grid regions;
+87.6% of positive crops have tissue fraction below 0.5, against 0% of grid regions. The
+proposal from that check is to add low-tissue negative crops (512x512, tissue fraction
+below 0.5, no positive) in a later run. They are not in this run.
+
+Success criteria are fixed before the run. The selected checkpoint must reach
+`source_assess` F1 >= 0.226 and `source_calib` F1 >= 0.366 (a margin of 0.05 above the
+previous best 0.176 and 0.316), with at least 1000 raw detections on `source_assess` at the
+inference score floor 0.01. Selection also reports average precision (AP) on
+`source_assess` and on pooled `source_calib`+`source_assess`, as well as locked-threshold
+F1. The run is `source_cov`, 1500 updates with checkpoints every 250 updates; the length is
+selected on source slides only (`target_assess` is never read).
 
 **Pilot results.** Run `20261219-193250_pilot_v2` (threshold 0.51, 10 `target_assess`
 specimens) compared six methods: learned_loss, count_error, uncertainty, density,
@@ -75,7 +106,7 @@ python scripts/audit_dataset_inventory.py   # Figshare file/size inventory (cach
 python scripts/audit_dataset.py             # -> docs/DATASET_AUDIT.md + data/metadata/audit.json
 python scripts/build_cohort.py              # -> data/splits/cohort_v1.json (validated)
 
-python -m pytest tests/ -q                  # 117 tests
+python -m pytest tests/ -q                  # 124 tests
 python scripts/smoke_test.py                # full pipeline on synthetic TIFFs
 python scripts/smoke_test.py --pretrained coco   # also verifies COCO weight loading
 python scripts/verify_readiness.py          # 17-check pre-training gate (see below)
@@ -163,7 +194,7 @@ midogcx/                 installable package (all scientific logic)
   acquisition.py         feature rows, target attachment, predictor fitting
 scripts/                 one script per pipeline stage + audit + smoke test
 configs/                 base.yaml, cohort_v1.yaml
-tests/                   117 tests
+tests/                   124 tests
 frontend/app.py          Streamlit demonstration
 docs/                    audits, methodology, evaluation protocol, compute plan
 data/metadata/           official manifest, annotations, inventory, audit.json

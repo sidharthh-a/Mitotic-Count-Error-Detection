@@ -7,6 +7,7 @@ import pytest
 
 from midogcx.evaluation.evaluate import (
     SlidePrediction,
+    average_precision_specimens,
     evaluate_slide,
     evaluate_specimens,
     load_predictions,
@@ -104,3 +105,38 @@ def test_prediction_roundtrip(tmp_path):
 def test_prediction_validates_lengths():
     with pytest.raises(ValueError):
         SlidePrediction(1, np.zeros((2, 2)), np.zeros(3))
+
+
+def test_average_precision_is_one_for_perfect_detections():
+    gts = {1: np.array([[100.0, 100.0], [300.0, 300.0]])}
+    preds = {1: SlidePrediction(1, gts[1].copy(), np.array([0.9, 0.8]))}
+    out = average_precision_specimens(
+        preds, [1], gt_fn=lambda s: gts[s], spacing={1: SPACING}, nms_radius_px=25
+    )
+    assert out["ap"] == pytest.approx(1.0)
+    assert (out["n_gt"], out["n_tp"]) == (2, 2)
+
+
+def test_average_precision_counts_false_positives_above_true_positive():
+    gts = {1: np.array([[100.0, 100.0], [300.0, 300.0]])}
+    preds = {
+        1: SlidePrediction(
+            1,
+            np.array([[900.0, 900.0], [100.0, 100.0], [300.0, 300.0]]),
+            np.array([0.99, 0.8, 0.7]),
+        )
+    }
+    out = average_precision_specimens(
+        preds, [1], gt_fn=lambda s: gts[s], spacing={1: SPACING}, nms_radius_px=25
+    )
+    # FP first: precision 1/2 at the first TP, then 2/3 at the second.
+    assert out["ap"] == pytest.approx(0.5 * 0.5 + 0.5 * (2 / 3))
+
+
+def test_average_precision_is_zero_when_nothing_matches():
+    gts = {1: np.array([[100.0, 100.0]])}
+    preds = {1: SlidePrediction(1, np.array([[900.0, 900.0]]), np.array([0.9]))}
+    out = average_precision_specimens(
+        preds, [1], gt_fn=lambda s: gts[s], spacing={1: SPACING}, nms_radius_px=25
+    )
+    assert out["ap"] == pytest.approx(0.0)

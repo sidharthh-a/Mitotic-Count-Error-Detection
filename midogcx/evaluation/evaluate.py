@@ -89,6 +89,77 @@ def evaluate_slide(
     return metrics, result
 
 
+def average_precision_specimens(
+    predictions: dict[int, SlidePrediction],
+    slide_ids: Iterable[int],
+    gt_fn: Callable[[int], np.ndarray],
+    spacing: dict[int, tuple[float, float]],
+    nms_radius_px: float,
+    match_radius_um: float = 7.5,
+) -> dict:
+    """Threshold-free average precision for a fixed specimen list.
+
+    Per specimen: whole-specimen centre-distance NMS with no score threshold. Then all
+    detections from the listed specimens are sorted by score (highest first). Each one
+    is matched to its nearest still-unmatched ground-truth centre within the physical
+    radius; a match is a true positive, otherwise a false positive. AP is the sum over
+    true positives of precision at that point times the increase in recall. Empty cases
+    return AP 0.0, matching the project's zero-denominator convention.
+    """
+    from scipy.spatial import cKDTree
+
+    slide_ids = [int(s) for s in slide_ids]
+    gt_um: dict[int, np.ndarray] = {}
+    detections: list[tuple[float, int, int, np.ndarray]] = []
+    for sid in slide_ids:
+        if sid not in predictions:
+            raise KeyError(f"no prediction for specimen {sid}")
+        gt = np.asarray(gt_fn(sid), dtype=float).reshape(-1, 2)
+        scale = np.array([float(spacing[sid][0]), float(spacing[sid][1])], dtype=float)
+        if scale.min() <= 0:
+            raise ValueError(f"spacing must be positive for specimen {sid}")
+        gt_um[sid] = gt * scale
+        pred = predictions[sid]
+        points, scores = nms_keep(
+            pred.points, pred.scores, radius=nms_radius_px, threshold=None
+        )
+        for i, (point, score) in enumerate(zip(points, scores)):
+            detections.append((float(score), sid, i, np.asarray(point, dtype=float) * scale))
+
+    n_gt = sum(len(v) for v in gt_um.values())
+    if n_gt == 0 or not detections:
+        return {"ap": 0.0, "n_gt": int(n_gt), "n_pred": len(detections), "n_tp": 0}
+
+    trees = {sid: cKDTree(gt_um[sid]) for sid in slide_ids if len(gt_um[sid])}
+    used = {sid: np.zeros(len(gt_um[sid]), dtype=bool) for sid in slide_ids}
+    detections.sort(key=lambda t: (-t[0], t[1], t[2]))
+
+    tp_flags: list[int] = []
+    for _score, sid, _i, point in detections:
+        matched = 0
+        if len(gt_um[sid]):
+            candidates = trees[sid].query_ball_point(point, r=match_radius_um)
+            free = [j for j in candidates if not used[sid][j]]
+            if free:
+                distances = [float(np.linalg.norm(point - gt_um[sid][j])) for j in free]
+                j = free[int(np.argmin(distances))]
+                used[sid][j] = True
+                matched = 1
+        tp_flags.append(matched)
+
+    tp_cum = 0
+    ap = 0.0
+    previous_recall = 0.0
+    for i, flag in enumerate(tp_flags, start=1):
+        tp_cum += flag
+        if flag:
+            precision = tp_cum / i
+            recall = tp_cum / n_gt
+            ap += (recall - previous_recall) * precision
+            previous_recall = recall
+    return {"ap": float(ap), "n_gt": int(n_gt), "n_pred": len(detections), "n_tp": int(tp_cum)}
+
+
 def evaluate_specimens(
     predictions: dict[int, SlidePrediction],
     slide_ids: Iterable[int],

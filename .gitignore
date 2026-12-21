@@ -8,6 +8,7 @@ data/images/
 outputs/runs/
 outputs/experiments/
 outputs/logs/
+outputs/checks/
 *.pth
 *.pkl
 *.part

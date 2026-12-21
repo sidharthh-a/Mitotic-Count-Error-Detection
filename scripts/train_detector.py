@@ -15,6 +15,7 @@ inferred later from a filename.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -26,7 +27,7 @@ import torch
 
 from midogcx.adaptation.trainer import TrainConfig, train_detector
 from midogcx.config import config_fingerprint, load_config, resolve_data_root, resolve_path
-from midogcx.data.dataset import items_from_regions
+from midogcx.data.dataset import items_from_regions, positive_crop_items
 from midogcx.data.metadata import build_index
 from midogcx.data.patches import regions_from_frame
 from midogcx.models.detector import DetectorConfig, build_detector, require_device
@@ -127,6 +128,48 @@ def main(argv: list[str] | None = None) -> int:
         log.error("no regions with role %r; run scripts/prepare_regions.py first", args.role)
         return 2
 
+    positive_crops_meta = {"enabled": bool(train_cfg.positive_crops), "n_crops": 0, "jitter_px": 0}
+    if train_cfg.positive_crops:
+        if args.role != "source_train":
+            log.error("training.positive_crops is supported only for --role source_train")
+            return 2
+        geometry_path = resolve_path(cfg, "paths.regions").with_name("geometry.csv")
+        geometry_rows = pd.read_csv(geometry_path)
+        geometry = {
+            int(r.slide_id): (int(r.width), int(r.height)) for r in geometry_rows.itertuples()
+        }
+        slide_ids = sorted({int(i.slide_id) for i in items})
+        crops = positive_crop_items(
+            index,
+            slide_ids,
+            geometry,
+            patch_size=int(cfg["dataset"]["patch_size"]),
+            jitter_px=int(train_cfg.positive_crop_jitter_px),
+            role=args.role,
+        )
+        fields = [
+            "region_id", "slide_id", "x", "y", "width", "height", "has_positive",
+            "n_positives", "role", "jitter_px", "x_min", "x_max", "y_min", "y_max",
+        ]
+        payload = json.dumps(
+            [{f: getattr(it, f) for f in fields} for it in crops], sort_keys=True, separators=(",", ":")
+        )
+        positive_crops_meta = {
+            "enabled": True,
+            "n_crops": len(crops),
+            "n_slides": len(slide_ids),
+            "jitter_px": int(train_cfg.positive_crop_jitter_px),
+            "patch_size": int(cfg["dataset"]["patch_size"]),
+            "selection": "one nominal crop per positive annotation box on source_train slides",
+            "sha256": hashlib.sha256(payload.encode("utf-8")).hexdigest(),
+        }
+        log.info(
+            "added %d positive-centred crops (%d slides, jitter +/-%d px, hash %s)",
+            len(crops), len(slide_ids), train_cfg.positive_crop_jitter_px,
+            positive_crops_meta["sha256"][:12],
+        )
+        items = items + crops
+
     normalization = load_json(resolve_path(cfg, "paths.normalization"))
 
     runs_root = resolve_path(cfg, "project.outputs") / "runs"
@@ -169,6 +212,8 @@ def main(argv: list[str] | None = None) -> int:
         meta={
             "role": args.role,
             "n_regions": len(items),
+            "n_grid_regions": len(items) - positive_crops_meta["n_crops"],
+            "positive_crops": positive_crops_meta,
             "config_fingerprint": config_fingerprint(cfg),
             "purpose": "source-domain baseline detector",
         },

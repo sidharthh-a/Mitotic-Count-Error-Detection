@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 20 December 2026. Update this file at the end of every working session.
+Last updated: 21 December 2026. Update this file at the end of every working session.
 
 ---
 
@@ -103,7 +103,7 @@ the slow end.
 |---|---|---|
 | 1 | ~~Download the 55-specimen cohort~~ | **done** — 55/55 at `C:/midogpp_data` |
 | 2 | ~~`prepare_regions.py` on real data~~ | **done** — 2,395 regions, grid verified |
-| 3 | ~~Source detector training to a usable checkpoint~~ | **done** — 500 updates on Colab, checkpoint verified (see Model training status) |
+| 3 | ~~Source detector training to a usable checkpoint~~ | **done** — 500-update baseline on Colab (23 November 2026); longer 4000-update baseline finished 21 December 2026 (see Model training status) |
 | 4 | Threshold calibration + `source_only` control evaluated | Task 3 |
 | 5 | Error-predictor fit on real regions (OOF report) | Tasks 3–4 |
 | 6 | Five-strategy adaptation comparison | Tasks 3–5 |
@@ -119,13 +119,20 @@ the slow end.
 
 **Blocker 2 — resolved.** Download approved and completed; 55/55 files byte-verified.
 
-**Blocker 3 — GPU for real training (only remaining blocker).** No CUDA device locally.
+**Blocker 3 — GPU for real training.** No CUDA device locally.
 Measured CPU throughput (4.2–7.7 s/update at batch 1) makes a 500-update branch ≈ 35–65 min
 and a full 6-branch run with 60 whole-slide inferences ≈ 10–16 hours of continuous laptop
-CPU. Technically possible overnight, thermally risky, and far slower than Colab.
+CPU. Technically possible overnight, thermally risky, and far slower than Colab. A T4
+Colab runtime works: the pilots and both source baselines ran there.
 
-`notebooks/colab_pipeline.ipynb` is ready and passes the static checks; the source baseline
-is the next action. Nothing else is waiting on the local machine.
+**Blocker 4 — weak source detector.** Even on its own breast domain the source detector
+is weak: the 500-update baseline reaches `source_calib` F1 0.316 and `source_assess` F1
+0.176, and the longer 4000-update baseline reaches 0.216 and 0.118 at its selected
+checkpoint (update 3000). Longer training did not help. Decide how to strengthen or replace
+the source detector before running more adaptation seeds: the acquisition comparison starts
+from this detector, so its weakness caps what the methods can show.
+
+Nothing else is waiting on the local machine.
 
 ---
 
@@ -141,8 +148,9 @@ is the next action. Nothing else is waiting on the local machine.
 
 ## Model training status
 
-One real run exists: the source-domain baseline, trained on Colab on 23 November 2026 and
-handed back as `outputs/runs/source_baseline/checkpoint.pth` (145.7 MB).
+Two real source-detector runs exist. The first is the 500-update baseline, trained on Colab
+on 23 November 2026 and handed back as `outputs/runs/source_baseline/checkpoint.pth`
+(145.7 MB). The second is the longer 4000-update baseline (see the end of this section).
 
 | | |
 |---|---|
@@ -156,11 +164,77 @@ handed back as `outputs/runs/source_baseline/checkpoint.pth` (145.7 MB).
 
 Learning probe (not a metric): total detection loss on 3 held-out `source_assess` regions
 (2 mitotic, 1 empty) is **0.456** for the trained weights versus **1.728** for a
-random-initialised model of the same architecture — the weights carry real signal. No
-precision/recall/MAE has been measured yet, so **no performance claim is made**.
+random-initialised model of the same architecture — the weights carry real signal. Its
+source-role scores (threshold locked on `source_calib`, scored on `source_assess`) are
+F1 0.316 and 0.176 (see the table in the longer-baseline section below).
 
 Everything reported about training before this run is either synthetic smoke-test execution
 or a CPU throughput measurement.
+
+### Longer source baseline — finished on Colab (21 December 2026)
+
+Run `20261221-080353_source_baseline_long_s20261026`, 4000 updates on a T4 GPU at batch 2
+(the same recipe as the 500-update baseline, only longer), checkpoint every 250 updates,
+seed 20261026, config fingerprint `f6090531…`. Training took 2000.7 s (0.50 s/update),
+final loss 0.0062. The full run is on Drive at
+`MyDrive/midogcx_project/outputs/runs/20261221-080353_source_baseline_long_s20261026`.
+
+The training length was chosen by `scripts/select_source_checkpoint.py` on source slides
+only (`target_assess` was never read). It locks the threshold on `source_calib` and scores
+`source_assess` at 1000, 2000, 3000 and 4000 updates. Among checkpoints within 0.01 F1 of
+the best, the one with the fewest updates wins.
+
+| Checkpoint | Threshold | source_calib F1 | source_assess F1 | source_assess TP / FP / FN | source_assess MAE |
+|---|---:|---:|---:|---|---:|
+| 1000 | 0.77 | 0.256 | 0.062 | 2 / 5 / 55 | 6.25 |
+| 2000 | 0.23 | 0.222 | 0.062 | 2 / 5 / 55 | 6.50 |
+| **3000 (selected)** | **0.06** | **0.216** | **0.118** | **4 / 7 / 53** | **6.00** |
+| 4000 | 0.09 | 0.121 | 0.063 | 2 / 4 / 55 | 6.375 |
+| 500 (original baseline) | 0.51 | 0.316 | 0.176 | 6 / 5 / 51 | 5.75 |
+
+The selected checkpoint is update 3000: it is the only one within 0.01 F1 of the best
+`source_assess` F1 (0.118). **Longer training did not fix the weak source detector.** The
+best longer-run checkpoint is below the 500-update baseline on both source roles (F1 0.118
+vs 0.176 on `source_assess`, 0.216 vs 0.316 on `source_calib`). The source detector stays
+the limiting factor for the acquisition experiment.
+
+The Drive run folder lists four files named `resume_state.pth` (about 1.16 GB in total)
+from intermediate saves. The finished run wrote `train_summary.json`; these four files are
+not needed for resume and can be deleted.
+
+### Positive-crop source baseline — implemented and checked, not yet run (21 December 2026)
+
+**Deliberate departure from the grid-region training design.** The frozen 2,395-region
+grid stays unchanged for evaluation, calibration, the acquisition candidate pool and the
+area budget. Only source-detector training changes: the 745 `source_train` grid regions
+are joined by 178 positive-centred 512x512 crops, one per `source_train` mitosis. Each
+crop gets a random +/-128 px offset at sampling time, kept inside the image and kept so
+the trigger box stays inside the crop. No target slide or label is used.
+
+| Check | Result |
+|---|---|
+| Mitoses inside grid training regions | 25 / 178 (24 regions) |
+| Mitoses covered by positive crops | **178 / 178** |
+| Positive crops / crops on slides | 178 crops on 19 slides; 1-4 positive boxes per crop |
+| Training items | 923 = 745 grid regions + 178 crops; 202 positive items |
+| Crop geometry check | 0 crops without a positive, 0 jitter-bound violations, 0 trigger boxes outside |
+| Tissue fraction, positive crops | mean 0.370, median 0.374, 87.6% below 0.5 |
+| Tissue fraction, 745 grid regions | mean 0.610, median 0.578, 0% below 0.5 |
+| Sampler simulation, 1500 updates | 84.3% of batches have a positive item (old 77.7%); 164/202 positive items seen by update 250, 196/202 by 500, 202/202 by 1500 |
+
+The tissue gap is clear (mean difference 0.240, median 0.204). The check proposes
+low-tissue negative crops (512x512, tissue fraction below 0.5, no positive) in a later
+run; 2,103 skipped grid cells with some tissue and no positive are available. They are
+not added in this run.
+
+Success criteria are fixed before training. The selected checkpoint must reach
+`source_assess` F1 >= 0.226 and `source_calib` F1 >= 0.366 (0.05 above the previous best
+0.176 and 0.316), with at least 1000 raw detections on `source_assess` at the inference
+score floor 0.01. Selection reports AP on `source_assess` and pooled
+`source_calib`+`source_assess`, as well as locked-threshold F1. Run tag `source_cov`:
+1500 updates, checkpoints every 250 updates, all six checkpoints scored on source slides
+only; `target_assess` is never read. Pre-training check output:
+`outputs/checks/positive_crops_check.json`.
 
 ## Experiment status
 

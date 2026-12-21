@@ -8,6 +8,8 @@ import pytest
 from midogcx.data.dataset import (
     TrainingItem,
     _clip_boxes,
+    jittered_origin,
+    positive_crop_items,
     positive_enriched_indices,
     transform_boxes,
 )
@@ -106,3 +108,64 @@ def test_sampling_without_positives_falls_back_to_random():
 def test_invalid_fraction_rejected():
     with pytest.raises(ValueError):
         positive_enriched_indices(_items(1, 1), 10, 1.5, np.random.default_rng(0))
+
+
+def test_positive_crop_items_cover_each_positive_and_keep_jitter_bounds(synthetic_metadata):
+    from midogcx.data.metadata import build_index
+
+    manifest, annotations = synthetic_metadata
+    index = build_index(manifest, annotations)
+    geometry = {10: (1000, 800), 20: (1000, 800)}
+    crops = positive_crop_items(index, [10, 20], geometry, patch_size=512, jitter_px=128)
+    assert len(crops) == 3  # slide 10 has 1 positive, slide 20 has 2
+    assert all(c.has_positive and c.jitter_px == 128 for c in crops)
+    for crop in crops:
+        width, height = geometry[crop.slide_id]
+        assert 0 <= crop.x_min <= crop.x <= crop.x_max <= width - crop.width
+        assert 0 <= crop.y_min <= crop.y <= crop.y_max <= height - crop.height
+        labels = index.annotations_in_box(
+            crop.slide_id, crop.x, crop.y, crop.width, crop.height
+        )
+        assert len(labels["positive_boxes"]) >= 1
+
+
+def test_jittered_origin_is_deterministic_and_stays_in_bounds():
+    item = TrainingItem(
+        region_id="crop", slide_id=1, x=100, y=80, width=512, height=512,
+        has_positive=True, n_positives=1, jitter_px=128,
+        x_min=20, x_max=180, y_min=10, y_max=150,
+    )
+    a = jittered_origin(item, idx=3, epoch=1, seed=7)
+    b = jittered_origin(item, idx=3, epoch=1, seed=7)
+    assert a == b
+    assert 20 <= a[0] <= 180 and 10 <= a[1] <= 150
+    origins = {
+        jittered_origin(item, idx=3, epoch=epoch, seed=7) for epoch in range(1, 12)
+    }
+    assert len(origins) > 1
+
+
+def test_fixed_region_has_no_jitter():
+    item = TrainingItem(
+        region_id="r", slide_id=1, x=10, y=20, width=512, height=512, has_positive=False
+    )
+    assert jittered_origin(item, idx=0, epoch=9, seed=0) == (10, 20)
+
+
+def test_dataset_uses_jittered_origin_for_positive_crop(synthetic_metadata, tmp_path):
+    from PIL import Image
+
+    from midogcx.data.dataset import MitosisRegionDataset
+    from midogcx.data.metadata import build_index
+
+    manifest, annotations = synthetic_metadata
+    index = build_index(manifest, annotations)
+    (tmp_path / "010.tiff").write_bytes(b"")
+    Image.new("RGB", (1000, 800), (180, 140, 190)).save(tmp_path / "010.tiff")
+    crops = positive_crop_items(index, [10], {10: (1000, 800)}, patch_size=512, jitter_px=128)
+    dataset = MitosisRegionDataset(crops, index=index, data_root=tmp_path, augment_data=False, seed=3)
+    dataset.set_epoch(1)
+    image, target = dataset[0]
+    assert tuple(image.shape) == (3, 512, 512)
+    assert len(target["boxes"]) >= 1
+    assert all(0 <= v <= 512 for v in target["boxes"][0].tolist())

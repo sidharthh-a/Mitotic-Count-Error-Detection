@@ -429,6 +429,75 @@ remaining checkpoint.
 experiment. Do not use cell 15's pick: it takes the newest `checkpoint.pth`, which is
 the final checkpoint and not necessarily the selected one.
 - Raw predictions for the 13 source slides are cached under `selection/`, so re-running
-the selection script skips finished checkpoints.
+  the selection script skips finished checkpoints.
 
+### Run result (21 December 2026)
 
+Run `20261221-080353_source_baseline_long_s20261026` on a T4 GPU: 4000 updates in
+2000.7 s (0.50 s/update), seed 20261026, config fingerprint `f6090531…`. Cells 2, 3, 5 and
+26 passed. The run is on Drive at
+`MyDrive/midogcx_project/outputs/runs/20261221-080353_source_baseline_long_s20261026`.
+
+| Checkpoint | Threshold | source_calib F1 | source_assess F1 | source_assess TP / FP / FN | source_assess MAE |
+|---|---:|---:|---:|---|---:|
+| 1000 | 0.77 | 0.256 | 0.062 | 2 / 5 / 55 | 6.25 |
+| 2000 | 0.23 | 0.222 | 0.062 | 2 / 5 / 55 | 6.50 |
+| **3000 (selected)** | **0.06** | **0.216** | **0.118** | **4 / 7 / 53** | **6.00** |
+| 4000 | 0.09 | 0.121 | 0.063 | 2 / 4 / 55 | 6.375 |
+
+Selected update 3000: it is the only checkpoint within 0.01 F1 of the best `source_assess`
+F1 (0.118). The longer baseline did not improve on the 500-update baseline (`source_calib`
+F1 0.316, `source_assess` F1 0.176).
+
+The Drive run folder lists four leftover `resume_state.pth` files (about 1.16 GB in total)
+from intermediate saves. They are not needed; delete them if space is needed.
+
+## 11. Positive-crop source baseline
+
+This run departs from grid-region training for the source detector only. It adds 178
+positive-centred 512x512 `source_train` crops with +/-128 px sampling-time jitter to the
+745 grid regions (923 training items). The frozen grid, evaluation, calibration and
+candidate pool stay unchanged. No target data is used.
+
+### Settings in cell 27
+
+- `RUN_POSITIVE_CROP_BASELINE = True`
+- `CROP_TAG = "source_cov"`
+- `CROP_UPDATES = 1500`
+- `CROP_CHECKPOINT_EVERY = 250`
+- `CROP_EVAL_UPDATES = (250, 500, 750, 1000, 1250, 1500)` (all checkpoints scored)
+- `CROP_BATCH_SIZE = 2`
+- `CROP_JITTER_PX = 128`
+- `ALLOW_CPU_CROP = False`
+
+### Cells to run (in this order, T4 GPU runtime)
+
+| Cell | First line of the cell | What it does |
+|---|---|---|
+| 2 | `import shutil, subprocess, sys` | Shows the GPU. |
+| 3 | `# Colab already ships torch/torchvision (CUDA build) plus numpy, pandas, scipy,` | Sets `DEVICE`. |
+| 5 | `import glob, hashlib, os, shutil, subprocess, sys` | Mounts Drive, stages images, checks the code copy. |
+| 27 | `# Positive-crop source baseline: 1500 updates with jittered crops, then select on source slides.` | Runs the crop data check, trains `source_cov`, then selects the length. |
+
+Cells 6 (`pytest -q`) and 12 (`prepare_regions.py --check`) are optional checks. Do not
+run cells 15, 17, 18 or 21 in this session.
+
+### Upload first
+
+The changed files are part of this change, and the notebook manifest in cell 5 is
+regenerated. Copy the changed files (including `scripts/check_positive_crops.py`,
+`scripts/select_source_checkpoint.py` and `scripts/train_detector.py`) into the Drive copy
+and upload `notebooks/colab_pipeline.ipynb`, or cell 5 stops with a manifest message.
+
+### Success criteria fixed before the run
+
+The selected checkpoint must meet all three numbers:
+
+- `source_assess` F1 >= 0.226 (previous best 0.176 + 0.05),
+- `source_calib` F1 >= 0.366 (previous best 0.316 + 0.05),
+- at least 1000 raw detections on `source_assess` at score floor 0.01 (the collapsed run
+  produced 55).
+
+The selection output also reports AP on `source_assess` and pooled
+`source_calib`+`source_assess`, plus locked-threshold pooled F1. `target_assess` is never
+read. The script writes `selected_criteria` into `selection/selection.json`.

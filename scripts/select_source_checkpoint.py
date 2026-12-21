@@ -43,6 +43,7 @@ from midogcx.config import (
 from midogcx.data.metadata import build_index
 from midogcx.data.splits import load_cohort
 from midogcx.evaluation.evaluate import (
+    average_precision_specimens,
     evaluate_specimens,
     load_predictions,
     save_predictions,
@@ -59,6 +60,31 @@ F1_TOLERANCE = 0.01
 CRITERION = (
     "highest pooled F1 on source_assess at the threshold chosen on source_calib; "
     "among checkpoints within 0.01 pooled F1 of that best, the one with the fewest updates"
+)
+#: Fixed before the 1500-update positive-crop run starts (see PROJECT_STATUS.md).
+PREVIOUS_BEST_ASSESS_F1 = 0.176
+PREVIOUS_BEST_CALIB_F1 = 0.316
+MIN_F1_MARGIN = 0.05
+MIN_ASSESS_RAW_DETECTIONS = 1000
+SUCCESS_CRITERIA = {
+    "metric": "locked-threshold pooled F1 on source_calib and source_assess",
+    "previous_best": {
+        "source_assess_f1": PREVIOUS_BEST_ASSESS_F1,
+        "source_calib_f1": PREVIOUS_BEST_CALIB_F1,
+    },
+    "min_f1_margin": MIN_F1_MARGIN,
+    "source_assess_f1_min": round(PREVIOUS_BEST_ASSESS_F1 + MIN_F1_MARGIN, 4),
+    "source_calib_f1_min": round(PREVIOUS_BEST_CALIB_F1 + MIN_F1_MARGIN, 4),
+    "source_assess_raw_detections_min": MIN_ASSESS_RAW_DETECTIONS,
+    "note": (
+        "The selected checkpoint must meet all three numbers. Raw detections are counted "
+        "on source_assess at the inference score floor (0.01), before any threshold or NMS."
+    ),
+}
+AP_METHOD = (
+    "threshold-free AP: per-specimen 25 px centre-distance NMS without a score threshold; "
+    "all detections pooled and matched in descending score order one-to-one within 7.5 um; "
+    "AP = sum over true positives of precision x increase in recall"
 )
 
 
@@ -135,17 +161,35 @@ def _select(rows: list[dict]) -> dict:
     return min(near, key=lambda r: (r["update"], -r["source_assess_f1"]))
 
 
+def _criteria(row: dict | None) -> dict:
+    if row is None:
+        return {"selected_meets_all": False}
+    assess_ok = row["source_assess_f1"] >= SUCCESS_CRITERIA["source_assess_f1_min"]
+    calib_ok = row["source_calib_f1"] >= SUCCESS_CRITERIA["source_calib_f1_min"]
+    raw_ok = row["source_assess_raw_detections"] >= SUCCESS_CRITERIA["source_assess_raw_detections_min"]
+    return {
+        "source_assess_f1_ok": bool(assess_ok),
+        "source_calib_f1_ok": bool(calib_ok),
+        "source_assess_raw_detections_ok": bool(raw_ok),
+        "selected_meets_all": bool(assess_ok and calib_ok and raw_ok),
+    }
+
+
 def _write(out_dir: Path, rows: list[dict], complete: bool, base: dict) -> None:
     best_f1, near = _near_best(rows)
+    selected = _select(rows) if rows else None
     payload = {
         **base,
         "complete": complete,
         "criterion": CRITERION,
+        "average_precision_method": AP_METHOD,
         "f1_tolerance": F1_TOLERANCE,
+        "success_criteria": SUCCESS_CRITERIA,
         "best_source_assess_f1": best_f1,
         "near_best_updates": near,
         "candidates": rows,
-        "selected": _select(rows) if rows else None,
+        "selected": selected,
+        "selected_criteria": _criteria(selected),
     }
     save_json(payload, out_dir / "selection.json")
     pd.DataFrame(rows).to_csv(out_dir / "selection.csv", index=False)
@@ -285,6 +329,25 @@ def main(argv: list[str] | None = None) -> int:
             score_threshold=threshold, nms_radius_px=nms_radius_px,
             match_radius_um=match_radius_um, n_boot=0,
         )
+        pooled = evaluate_specimens(
+            preds, slide_ids, gt_fn=lambda sid: gts[sid], spacing=spacing,
+            score_threshold=threshold, nms_radius_px=nms_radius_px,
+            match_radius_um=match_radius_um, n_boot=0,
+        )
+        calib_ap = average_precision_specimens(
+            calib_preds, calib_ids, gt_fn=lambda sid: gts[sid], spacing=spacing,
+            nms_radius_px=nms_radius_px, match_radius_um=match_radius_um,
+        )
+        assess_ap = average_precision_specimens(
+            assess_preds, assess_ids, gt_fn=lambda sid: gts[sid], spacing=spacing,
+            nms_radius_px=nms_radius_px, match_radius_um=match_radius_um,
+        )
+        pooled_ap = average_precision_specimens(
+            preds, slide_ids, gt_fn=lambda sid: gts[sid], spacing=spacing,
+            nms_radius_px=nms_radius_px, match_radius_um=match_radius_um,
+        )
+        assess_raw = sum(len(preds[sid].scores) for sid in assess_ids)
+        calib_raw = sum(len(preds[sid].scores) for sid in calib_ids)
         row = {
             "update": update,
             "checkpoint": str(ckpt),
@@ -292,6 +355,8 @@ def main(argv: list[str] | None = None) -> int:
             "source_calib_f1": calib["pooled"]["f1"],
             "source_calib_precision": calib["pooled"]["precision"],
             "source_calib_recall": calib["pooled"]["recall"],
+            "source_calib_ap": calib_ap["ap"],
+            "source_calib_raw_detections": calib_raw,
             "source_assess_f1": assess["pooled"]["f1"],
             "source_assess_precision": assess["pooled"]["precision"],
             "source_assess_recall": assess["pooled"]["recall"],
@@ -300,13 +365,26 @@ def main(argv: list[str] | None = None) -> int:
             "source_assess_fn": assess["pooled"]["fn"],
             "source_assess_mae": assess["counting"]["mae"],
             "source_assess_bias": assess["counting"]["mean_signed_bias"],
+            "source_assess_ap": assess_ap["ap"],
+            "source_assess_raw_detections": assess_raw,
+            "pooled_calib_assess_f1": pooled["pooled"]["f1"],
+            "pooled_calib_assess_precision": pooled["pooled"]["precision"],
+            "pooled_calib_assess_recall": pooled["pooled"]["recall"],
+            "pooled_calib_assess_tp": pooled["pooled"]["tp"],
+            "pooled_calib_assess_fp": pooled["pooled"]["fp"],
+            "pooled_calib_assess_fn": pooled["pooled"]["fn"],
+            "pooled_calib_assess_ap": pooled_ap["ap"],
         }
+        row.update(_criteria(row))
         rows.append(row)
         _write(out_dir, rows, complete=False, base=base)
         log.info(
-            "update %d: threshold %.2f | calib F1 %.3f | assess F1 %.3f (P %.3f R %.3f)",
-            update, threshold, row["source_calib_f1"], row["source_assess_f1"],
-            row["source_assess_precision"], row["source_assess_recall"],
+            "update %d: threshold %.2f | calib F1 %.3f AP %.3f | assess F1 %.3f (P %.3f R %.3f) "
+            "AP %.3f raw %d",
+            update, threshold, row["source_calib_f1"], row["source_calib_ap"],
+            row["source_assess_f1"], row["source_assess_precision"],
+            row["source_assess_recall"], row["source_assess_ap"],
+            row["source_assess_raw_detections"],
         )
         durations.append(time.time() - started)
         remaining = total - position
@@ -326,9 +404,15 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\nbest source_assess F1 {best_f1:.3f}; checkpoints within {F1_TOLERANCE:.2f}: {near}")
     print(f"selected update {best['update']}: {best['checkpoint']}")
     print(
-        f"  source_assess F1 {best['source_assess_f1']:.3f}, "
+        f"  source_assess F1 {best['source_assess_f1']:.3f}, AP {best['source_assess_ap']:.3f}, "
+        f"raw detections {best['source_assess_raw_detections']}, "
         f"source_calib F1 {best['source_calib_f1']:.3f}, threshold {best['threshold']:.2f}"
     )
+    print(
+        f"  pooled calib+assess F1 {best['pooled_calib_assess_f1']:.3f}, "
+        f"AP {best['pooled_calib_assess_ap']:.3f}"
+    )
+    print(f"  success criteria met: {_criteria(best)}")
     log.info("criterion: %s", CRITERION)
     log.info("wrote %s", out_dir / "selection.json")
     return 0
