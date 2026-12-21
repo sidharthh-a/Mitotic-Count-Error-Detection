@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 21 December 2026. Update this file at the end of every working session.
+Last updated: 22 December 2026. Update this file at the end of every working session.
 
 ---
 
@@ -103,8 +103,8 @@ the slow end.
 |---|---|---|
 | 1 | ~~Download the 55-specimen cohort~~ | **done** — 55/55 at `C:/midogpp_data` |
 | 2 | ~~`prepare_regions.py` on real data~~ | **done** — 2,395 regions, grid verified |
-| 3 | ~~Source detector training to a usable checkpoint~~ | **done** — 500-update baseline on Colab (23 November 2026); longer 4000-update baseline finished 21 December 2026 (see Model training status) |
-| 4 | Threshold calibration + `source_only` control evaluated | Task 3 |
+| 3 | ~~Source detector training to a usable checkpoint~~ | **done** — positive-crop 1500-update run `20261221-143224_source_cov_s20261026`; `checkpoint_u1000.pth` frozen as the source baseline |
+| 4 | Threshold calibration + `source_only` control evaluated | Source baseline frozen; ready to run |
 | 5 | Error-predictor fit on real regions (OOF report) | Tasks 3–4 |
 | 6 | Five-strategy adaptation comparison | Tasks 3–5 |
 | 7 | Second seed; paired/uncertainty analysis | Task 6 |
@@ -122,15 +122,12 @@ the slow end.
 **Blocker 3 — GPU for real training.** No CUDA device locally.
 Measured CPU throughput (4.2–7.7 s/update at batch 1) makes a 500-update branch ≈ 35–65 min
 and a full 6-branch run with 60 whole-slide inferences ≈ 10–16 hours of continuous laptop
-CPU. Technically possible overnight, thermally risky, and far slower than Colab. A T4
-Colab runtime works: the pilots and both source baselines ran there.
+CPU. Technically possible overnight, thermally risky, and far slower than Colab. A T4 Colab runtime works: the pilots and the three source-baseline runs ran there.
 
-**Blocker 4 — weak source detector.** Even on its own breast domain the source detector
-is weak: the 500-update baseline reaches `source_calib` F1 0.316 and `source_assess` F1
-0.176, and the longer 4000-update baseline reaches 0.216 and 0.118 at its selected
-checkpoint (update 3000). Longer training did not help. Decide how to strengthen or replace
-the source detector before running more adaptation seeds: the acquisition comparison starts
-from this detector, so its weakness caps what the methods can show.
+**Blocker 4 — resolved.** The positive-crop 1500-update baseline fixes the weak source
+detector. Its selected checkpoint `u1000` reaches `source_calib` F1 0.468 and
+`source_assess` F1 0.563, with 8,880 raw detections on `source_assess`. Both source-role
+F1 scores are far above the previous best (0.316 and 0.176).
 
 Nothing else is waiting on the local machine.
 
@@ -148,9 +145,11 @@ Nothing else is waiting on the local machine.
 
 ## Model training status
 
-Two real source-detector runs exist. The first is the 500-update baseline, trained on Colab
-on 23 November 2026 and handed back as `outputs/runs/source_baseline/checkpoint.pth`
-(145.7 MB). The second is the longer 4000-update baseline (see the end of this section).
+Three real source-detector runs exist. The first is the 500-update baseline, trained on
+Colab on 23 November 2026 and handed back as
+`outputs/runs/source_baseline/checkpoint.pth` (145.7 MB). The second is the longer
+4000-update baseline. The third is the positive-crop 1500-update baseline `source_cov`,
+which supplies the frozen baseline for the acquisition experiment (see below).
 
 | | |
 |---|---|
@@ -202,7 +201,7 @@ The Drive run folder lists four files named `resume_state.pth` (about 1.16 GB in
 from intermediate saves. The finished run wrote `train_summary.json`; these four files are
 not needed for resume and can be deleted.
 
-### Positive-crop source baseline — implemented and checked, not yet run (21 December 2026)
+### Positive-crop source baseline — finished on Colab (21 December 2026)
 
 **Deliberate departure from the grid-region training design.** The frozen 2,395-region
 grid stays unchanged for evaluation, calibration, the acquisition candidate pool and the
@@ -235,6 +234,43 @@ score floor 0.01. Selection reports AP on `source_assess` and pooled
 1500 updates, checkpoints every 250 updates, all six checkpoints scored on source slides
 only; `target_assess` is never read. Pre-training check output:
 `outputs/checks/positive_crops_check.json`.
+
+#### Result
+
+Run `20261221-143224_source_cov_s20261026` finished on Colab (1500 updates, seed
+20261026). Results are on Drive at
+`MyDrive/midogcx_project/outputs/runs/20261221-143224_source_cov_s20261026/selection/selection.json`
+and `selection.csv`; `complete: true` and `target_roles_used: []`.
+
+**Frozen source baseline for the acquisition experiment:**
+`outputs/runs/20261221-143224_source_cov_s20261026/checkpoint_u1000.pth`.
+
+The selection used only source slides. It locked the threshold on `source_calib` and
+scored `source_assess`. All three pre-set criteria pass for `u1000`
+(`selected_meets_all: true`):
+
+| Criterion | Required | `u1000` result |
+|---|---:|---:|
+| `source_assess` F1 | >= 0.226 | **0.563** |
+| `source_calib` F1 | >= 0.366 | **0.468** |
+| `source_assess` raw detections (score floor 0.01) | >= 1,000 | **8,880** |
+
+Locked threshold `0.80`; `source_assess` P 0.692, R 0.474 (27 TP, 12 FP, 30 FN),
+AP 0.536, MAE 2.50, bias -2.25; pooled `source_calib`+`source_assess` F1 0.531,
+AP 0.463.
+
+| Update | Threshold | `source_calib` F1 | `source_calib` AP | `source_assess` F1 | `source_assess` P / R | `source_assess` AP | Raw detections | Pooled F1 |
+|---|---:|---:|---:|---:|---|---:|---:|---:|
+| 250 | 0.68 | 0.500 | 0.376 | 0.495 | 0.519 / 0.474 | 0.442 | 184,320 | 0.497 |
+| 500 | 0.55 | 0.471 | 0.340 | 0.509 | 0.551 / 0.474 | 0.484 | 68,843 | 0.497 |
+| 750 | 0.79 | 0.439 | 0.331 | 0.375 | 0.652 / 0.263 | 0.462 | 20,115 | 0.397 |
+| **1000** | **0.80** | **0.468** | **0.370** | **0.563** | **0.692 / 0.474** | **0.536** | **8,880** | **0.531** |
+| 1250 | 0.76 | 0.465 | 0.326 | 0.432 | 0.613 / 0.333 | 0.499 | 17,864 | 0.443 |
+| 1500 | 0.81 | 0.419 | 0.331 | 0.419 | 0.621 / 0.316 | 0.474 | 17,094 | 0.419 |
+
+`u1000` is the only checkpoint within 0.01 of the best `source_assess` F1
+(`near_best_updates: [1000]`). It has the best threshold-free `source_assess` AP and
+the best pooled F1 and AP. Recall and AP fall after 1000 updates.
 
 ## Experiment status
 
@@ -346,9 +382,10 @@ python scripts/verify_readiness.py
 # 3. source detector (on Colab; see notebooks/colab_pipeline.ipynb)
 python scripts/train_detector.py --tag source_baseline --set training.device=cuda
 
-# 4. acquisition experiment
+# 4. acquisition experiment (frozen source baseline)
 python scripts/run_acquisition_experiment.py \
-    --checkpoint outputs/runs/<run>/checkpoint.pth --tag pilot --device cuda
+    --checkpoint outputs/runs/20261221-143224_source_cov_s20261026/checkpoint_u1000.pth \
+    --tag pilot --device cuda
 
 # 5. interface
 streamlit run frontend/app.py
