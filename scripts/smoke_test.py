@@ -37,6 +37,7 @@ from midogcx.inference.sliding_window import predict_regions, predict_slide
 from midogcx.models.detector import DetectorConfig, build_detector
 from midogcx.selection.budget import budget_from_fraction, select_under_budget
 from midogcx.selection.strategies import StrategyContext, rank_regions
+from midogcx.utils import seed_everything
 
 W, H = 2048, 1536
 SPACING_UM = 0.25
@@ -156,6 +157,7 @@ def main(argv=None) -> int:
     norm = {"mean": mean, "std": std}
 
     print(f"[...] building detector (pretrained={args.pretrained})")
+    seed_everything(0)  # same seed as TrainConfig below, so the head init is repeatable
     det_cfg = DetectorConfig(pretrained=args.pretrained, min_size=512, max_size=512)
     model = build_detector(det_cfg)
     report = getattr(model, "_load_report", {})

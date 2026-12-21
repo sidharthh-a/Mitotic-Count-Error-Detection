@@ -13,6 +13,7 @@ runs locally for smoke tests and on Colab for real experiments.
 from __future__ import annotations
 
 import json
+import random
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -101,6 +102,80 @@ def mixed_indices(
     return out
 
 
+def _rng_snapshot(rng: np.random.Generator) -> dict:
+    """Everything that steers randomness: python, the numpy Generator, torch CPU and CUDA."""
+    return {
+        "python": random.getstate(),
+        "numpy": rng.bit_generator.state,
+        "torch": torch.get_rng_state(),
+        "cuda": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+    }
+
+
+def _rng_restore(state: dict, rng: np.random.Generator) -> None:
+    random.setstate(state["python"])
+    rng.bit_generator.state = state["numpy"]
+    torch.set_rng_state(state["torch"])
+    cuda_states = state.get("cuda")
+    if cuda_states and torch.cuda.is_available():
+        # The saved run may have used a different number of GPUs than this session.
+        for index, gpu_state in enumerate(cuda_states[: torch.cuda.device_count()]):
+            torch.cuda.set_rng_state(gpu_state, device=index)
+
+
+def save_resume_state(
+    path: str | Path,
+    *,
+    optimizer,
+    rng: np.random.Generator,
+    update: int,
+    epoch_indices: list[int],
+    epoch_pos: int,
+    trace: list[dict],
+    elapsed_s: float,
+    train_cfg: TrainConfig,
+    detector_cfg: DetectorConfig | dict,
+    normalization: dict,
+    meta: dict | None,
+    weight_checkpoint: str,
+    lr_scale: float,
+) -> Path:
+    """Write everything needed to continue training at the same update.
+
+    The weights are in the separate survival checkpoint ``weight_checkpoint`` (a file name
+    next to this one). This file adds the optimizer moments, the update count (the learning
+    rate schedule is a pure function of it, and the current scale is recorded as
+    ``lr_scale``), the index list and position of the epoch in progress, the loss trace and
+    the RNG states. It is written to a temporary name and renamed, so an interrupted save
+    cannot leave a torn resume file.
+    """
+    cfg = detector_cfg if isinstance(detector_cfg, DetectorConfig) else DetectorConfig.from_dict(detector_cfg)
+    payload = {
+        "optimizer_state": optimizer.state_dict(),
+        "rng": _rng_snapshot(rng),
+        "update": int(update),
+        "epoch_indices": [int(i) for i in epoch_indices],
+        "epoch_pos": int(epoch_pos),
+        "trace": trace,
+        "elapsed_s": float(elapsed_s),
+        "train_config": dict(train_cfg.__dict__),
+        "detector_config": cfg.__dict__,
+        "normalization": {
+            "mean": list(normalization.get("mean", [0.0, 0.0, 0.0])),
+            "std": list(normalization.get("std", [1.0, 1.0, 1.0])),
+        },
+        "meta": meta or {},
+        "weight_checkpoint": weight_checkpoint,
+        "lr_scale": float(lr_scale),
+    }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    torch.save(payload, tmp)
+    tmp.replace(path)
+    return path
+
+
 def train_detector(
     model,
     target_items: list[TrainingItem],
@@ -112,6 +187,7 @@ def train_detector(
     normalization: dict,
     source_items: list[TrainingItem] | None = None,
     meta: dict | None = None,
+    resume_from: str | Path | None = None,
 ) -> dict:
     """Fine-tune ``model`` for ``updates`` steps and save a checkpoint plus a log.
 
@@ -150,26 +226,87 @@ def train_detector(
 
     trace: list[dict] = []
     update = 0
+    elapsed_before = 0.0
+    epoch_indices: list[int] | None = None
+    epoch_pos = 0
+
+    if resume_from is not None:
+        # Continue an interrupted run at the last survival checkpoint: model weights from
+        # the companion checkpoint_u<update>.pth, the optimizer moments, the update count
+        # (which fixes the learning-rate schedule), the epoch position and the RNG states.
+        resume_from = Path(resume_from)
+        state = torch.load(resume_from, map_location="cpu", weights_only=False)
+        saved_cfg = dict(state.get("train_config", {}))
+        for key, value in train_cfg.__dict__.items():
+            if key != "device" and saved_cfg.get(key) != value:
+                raise ValueError(
+                    f"cannot resume {resume_from}: training setting {key!r} was "
+                    f"{saved_cfg.get(key)!r}, now {value!r}; resume needs the same configuration"
+                )
+        current_detector = (
+            detector_cfg if isinstance(detector_cfg, DetectorConfig) else DetectorConfig.from_dict(detector_cfg)
+        )
+        if state.get("detector_config") != current_detector.__dict__:
+            raise ValueError(f"cannot resume {resume_from}: model configuration differs from the saved run")
+        saved_norm = state.get("normalization", {})
+        if list(saved_norm.get("mean", [])) != list(normalization.get("mean", [])) or list(
+            saved_norm.get("std", [])
+        ) != list(normalization.get("std", [])):
+            raise ValueError(f"cannot resume {resume_from}: normalisation statistics differ from the saved run")
+        weight_name = state.get("weight_checkpoint", "")
+        weight_file = resume_from.parent / weight_name
+        if not weight_name or not weight_file.is_file():
+            raise ValueError(f"cannot resume {resume_from}: weight checkpoint {weight_file} is missing")
+        weights = torch.load(weight_file, map_location="cpu", weights_only=False)
+        model.load_state_dict(weights["model_state"], strict=True)
+        optimizer.load_state_dict(state["optimizer_state"])
+        for opt_state in optimizer.state.values():
+            for key, value in opt_state.items():
+                if isinstance(value, torch.Tensor):
+                    opt_state[key] = value.to(device)
+        _rng_restore(state["rng"], rng)
+        update = int(state["update"])
+        epoch_indices = [int(i) for i in state["epoch_indices"]]
+        epoch_pos = int(state["epoch_pos"])
+        trace = list(state.get("trace", []))
+        elapsed_before = float(state.get("elapsed_s", 0.0))
+        if saved_cfg.get("device") != train_cfg.device:
+            logger.warning(
+                "resuming a run trained on %r on %r; finished updates keep their original device",
+                saved_cfg.get("device"),
+                train_cfg.device,
+            )
+        logger.info(
+            "resuming from %s at update %d (last loss %s, next lr scale %.4f)",
+            weight_file.name,
+            update,
+            trace[-1]["loss"] if trace else None,
+            _lr_lambda(update, train_cfg.warmup_updates, train_cfg.updates),
+        )
+
     start = time.time()
     logger.info(
-        "training on %d target + %d source regions, %d updates, device=%s",
+        "training on %d target + %d source regions, %d updates, device=%s (starting at update %d)",
         len(target_items),
         len(source_items),
         train_cfg.updates,
         device,
+        update,
     )
 
     while update < train_cfg.updates:
-        indices = mixed_indices(
-            target_items,
-            source_items,
-            train_cfg.samples_per_epoch,
-            train_cfg.fraction_positive,
-            train_cfg.replay_probability,
-            rng,
-        )
+        if epoch_indices is None:
+            epoch_indices = mixed_indices(
+                target_items,
+                source_items,
+                train_cfg.samples_per_epoch,
+                train_cfg.fraction_positive,
+                train_cfg.replay_probability,
+                rng,
+            )
+            epoch_pos = 0
         loader = DataLoader(
-            torch.utils.data.Subset(dataset, indices),
+            torch.utils.data.Subset(dataset, epoch_indices[epoch_pos:]),
             batch_size=train_cfg.batch_size,
             shuffle=False,
             num_workers=train_cfg.num_workers,
@@ -179,6 +316,7 @@ def train_detector(
         for images, targets in loader:
             if update >= train_cfg.updates:
                 break
+            epoch_pos += len(images)
             scale = _lr_lambda(update, train_cfg.warmup_updates, train_cfg.updates)
             for group, base in zip(optimizer.param_groups, base_lrs):
                 group["lr"] = base * scale
@@ -204,7 +342,7 @@ def train_detector(
                     "classification": float(loss_dict["classification"].detach().cpu()),
                     "bbox_regression": float(loss_dict["bbox_regression"].detach().cpu()),
                     "lr_head": optimizer.param_groups[-1]["lr"],
-                    "elapsed_s": round(time.time() - start, 1),
+                    "elapsed_s": round(elapsed_before + time.time() - start, 1),
                 }
                 trace.append(record)
                 logger.info(
@@ -218,15 +356,34 @@ def train_detector(
                 )
 
             if train_cfg.checkpoint_every and update % train_cfg.checkpoint_every == 0:
+                ckpt_u = run_dir / f"checkpoint_u{update}.pth"
                 save_checkpoint(
-                    run_dir / f"checkpoint_u{update}.pth",
+                    ckpt_u,
                     model,
                     detector_cfg,
                     normalization,
                     meta={**(meta or {}), "updates": update, "partial": True},
                 )
+                save_resume_state(
+                    run_dir / "resume_state.pth",
+                    optimizer=optimizer,
+                    rng=rng,
+                    update=update,
+                    epoch_indices=epoch_indices,
+                    epoch_pos=epoch_pos,
+                    trace=trace,
+                    elapsed_s=round(elapsed_before + time.time() - start, 1),
+                    train_cfg=train_cfg,
+                    detector_cfg=detector_cfg,
+                    normalization=normalization,
+                    meta=meta,
+                    weight_checkpoint=ckpt_u.name,
+                    lr_scale=float(scale),
+                )
+        epoch_indices = None
+        epoch_pos = 0
 
-    elapsed = time.time() - start
+    elapsed = elapsed_before + (time.time() - start)
     ckpt_path = save_checkpoint(
         run_dir / "checkpoint.pth",
         model,
@@ -234,6 +391,9 @@ def train_detector(
         normalization,
         meta={**(meta or {}), "updates": update, "elapsed_s": round(elapsed, 1)},
     )
+    resume_state = run_dir / "resume_state.pth"
+    if resume_state.is_file():
+        resume_state.unlink()  # the run is complete; nothing is left to resume
 
     summary = {
         "updates": update,

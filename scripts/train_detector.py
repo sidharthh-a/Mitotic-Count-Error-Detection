@@ -30,7 +30,7 @@ from midogcx.data.dataset import items_from_regions
 from midogcx.data.metadata import build_index
 from midogcx.data.patches import regions_from_frame
 from midogcx.models.detector import DetectorConfig, build_detector, require_device
-from midogcx.utils import create_run_dir, get_logger, load_json, save_json
+from midogcx.utils import create_run_dir, get_logger, load_json, save_json, seed_everything
 
 
 def _validate_device(device: str, log) -> bool:
@@ -65,12 +65,49 @@ def _validate_device(device: str, log) -> bool:
     return True
 
 
+def _resume_run_dir(runs_root: Path, tag: str, explicit: str | None) -> Path:
+    """Pick the run directory to resume: an explicit path, else the newest one with tag.
+
+    Only a run that still has ``resume_state.pth`` can be resumed; a finished run removes
+    that file, so it is never selected.
+    """
+    if explicit:
+        run_dir = Path(explicit)
+        if not run_dir.is_absolute():
+            run_dir = Path.cwd() / run_dir
+        if not (run_dir / "config.json").is_file():
+            raise SystemExit(f"--resume: no run config (config.json) at {run_dir}")
+        return run_dir
+    candidates = [
+        p
+        for p in sorted(runs_root.glob(f"*_{tag}_s*")) + sorted(runs_root.glob(f"*_{tag}"))
+        if (p / "config.json").is_file() and (p / "resume_state.pth").is_file()
+    ]
+    if not candidates:
+        raise SystemExit(
+            f"--resume: no interrupted run (resume_state.pth) with tag {tag!r} under {runs_root}; "
+            "run without --resume to start a new one"
+        )
+    return max(candidates, key=lambda p: p.name)
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--config", default=None)
     ap.add_argument("--set", nargs="*", default=[])
     ap.add_argument("--role", default="source_train", help="cohort role used for fitting")
     ap.add_argument("--tag", default="source_baseline")
+    ap.add_argument(
+        "--resume",
+        nargs="?",
+        const="",
+        default=None,
+        metavar="RUN_DIR",
+        help="resume an interrupted run from its last survival checkpoint (model, optimizer, "
+        "schedule position, epoch position and RNG states). With no value, resume the "
+        "newest run with this --tag that still has a resume_state.pth; pass a path to pick "
+        "one. The same --set values (same config fingerprint) are required.",
+    )
     args = ap.parse_args(argv)
 
     log = get_logger("train")
@@ -92,9 +129,30 @@ def main(argv: list[str] | None = None) -> int:
 
     normalization = load_json(resolve_path(cfg, "paths.normalization"))
 
-    run_dir = create_run_dir(resolve_path(cfg, "project.outputs") / "runs", args.tag, train_cfg.seed)
-    save_json({"config": cfg, "fingerprint": config_fingerprint(cfg)}, run_dir / "config.json")
+    runs_root = resolve_path(cfg, "project.outputs") / "runs"
+    fingerprint = config_fingerprint(cfg)
+    resume_from = None
+    if args.resume is not None:
+        run_dir = _resume_run_dir(runs_root, args.tag, args.resume)
+        saved = load_json(run_dir / "config.json")
+        if saved.get("fingerprint") != fingerprint:
+            raise SystemExit(
+                f"cannot resume {run_dir}: its config fingerprint {saved.get('fingerprint')} "
+                f"does not match the current config {fingerprint}; pass the same --set values"
+            )
+        resume_from = run_dir / "resume_state.pth"
+        if not resume_from.is_file():
+            raise SystemExit(f"cannot resume {run_dir}: no resume_state.pth in it")
+        log.info("resuming run directory: %s (device=%s)", run_dir, train_cfg.device)
+    else:
+        run_dir = create_run_dir(runs_root, args.tag, train_cfg.seed)
+        save_json({"config": cfg, "fingerprint": fingerprint}, run_dir / "config.json")
 
+    # Seed before building: the detection head starts from random weights (COCO has no
+    # 2-class head), and without this they depended on process history instead of the
+    # seed. train_detector() seeds again before the training loop, so the RNG stream for
+    # sampling, augmentation and steps is the same as before.
+    seed_everything(train_cfg.seed, deterministic_torch=train_cfg.deterministic)
     log.info("building detector (%s, pretrained=%s) ...", cfg["model"]["arch"], cfg["model"]["pretrained"])
     model = build_detector(DetectorConfig.from_dict(cfg["model"]))
     log.info("initialisation report: %s", getattr(model, "_load_report", {}))
@@ -114,6 +172,7 @@ def main(argv: list[str] | None = None) -> int:
             "config_fingerprint": config_fingerprint(cfg),
             "purpose": "source-domain baseline detector",
         },
+        resume_from=resume_from,
     )
     log.info(
         "finished: %d updates in %.1fs (%.2fs/update), checkpoint %s",

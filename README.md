@@ -24,16 +24,22 @@ Read this before quoting anything.
 | Storage audit (65.05 GiB collection; 7.52 GiB cohort) | **Done**, exact per-specimen sizes |
 | 55-specimen cohort frozen and validated | **Done**, `data/splits/cohort_v1.json` |
 | Full pipeline code (data → detector → selection → adaptation → evaluation) | **Done** |
-| Automated tests | **108 passing** |
+| Automated tests | **117 passing** |
 | End-to-end smoke test on synthetic TIFFs | **Passes**; 4.2–7.7 s per training update on this CPU |
 | Specimen images downloaded | **55/55**, 7.6 GiB at `C:/midogpp_data` (outside the project drive) |
 | Frozen region grid | **2,395 regions**, verified reproducible |
 | Pre-training readiness gate | **17/17 checks passed** — `EXPERIMENTAL_READINESS_AUDIT.md` |
-| Source detector trained on real MIDOG++ data | **No** — needs GPU (see `docs/COMPUTE.md`) |
-| Acquisition experiment results | **No** — nothing has been run on real data |
+| Source detector trained on real MIDOG++ data | **Yes** — 500 updates on Colab (T4), 23 November 2026; `outputs/runs/source_baseline/checkpoint.pth` |
+| Acquisition experiment results | **Pilot only** — `pilot_v2` finished on Colab, 20 December 2026 (see below) |
 | Streamlit interface | **Runs**, shows the audit; detections need images + a checkpoint |
 
-There are no experimental results in this repository yet, and none are invented anywhere in
+**Pilot results.** Run `20261219-193250_pilot_v2` (threshold 0.51, 10 `target_assess`
+specimens) compared six methods: learned_loss, count_error, uncertainty, density,
+source_only and random. The full table, the paired confidence intervals and the check list
+are in `PROJECT_STATUS.md`. The run files are archived on Drive at
+`MyDrive/midogcx_results/20261219-193250_pilot_v2`; they are not copied into this repository.
+This is one seed on one pilot cohort, so treat it as a feasibility signal, not proof that
+one method is better. The second seed is not run yet. No numbers are invented anywhere in
 the code, docs or interface. The blueprint's earlier Mac pilot numbers are historical
 user-reported values; they are not reproduced here and must not be pooled with anything this
 code produces.
@@ -69,7 +75,7 @@ python scripts/audit_dataset_inventory.py   # Figshare file/size inventory (cach
 python scripts/audit_dataset.py             # -> docs/DATASET_AUDIT.md + data/metadata/audit.json
 python scripts/build_cohort.py              # -> data/splits/cohort_v1.json (validated)
 
-python -m pytest tests/ -q                  # 108 tests
+python -m pytest tests/ -q                  # 117 tests
 python scripts/smoke_test.py                # full pipeline on synthetic TIFFs
 python scripts/smoke_test.py --pretrained coco   # also verifies COCO weight loading
 python scripts/verify_readiness.py          # 17-check pre-training gate (see below)
@@ -157,7 +163,7 @@ midogcx/                 installable package (all scientific logic)
   acquisition.py         feature rows, target attachment, predictor fitting
 scripts/                 one script per pipeline stage + audit + smoke test
 configs/                 base.yaml, cohort_v1.yaml
-tests/                   98 tests
+tests/                   117 tests
 frontend/app.py          Streamlit demonstration
 docs/                    audits, methodology, evaluation protocol, compute plan
 data/metadata/           official manifest, annotations, inventory, audit.json

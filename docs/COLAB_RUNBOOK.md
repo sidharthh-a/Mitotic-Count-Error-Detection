@@ -258,7 +258,7 @@ cell 17 and cell 18.
   before starting if none is attached. It prints the threshold search range and
   stops if the floor is not 0.05. It passes `--resume`, so a re-run continues the
   newest `pilot_v2` run from its last finished step.
-- Cell 21: leave `RUN_SECOND_SEED = False` for this run.
+- Cell 21: not part of this run. It is prepared for the second seed; see §9.
 - Cell 23: copies the new run to Drive `midogcx_results/` and skips checkpoints.
 
 **Runtime > Run all** works. Cell 17 skips only when a gate with the *new* tag already
@@ -307,4 +307,128 @@ inference); expect a similar time.
     compare branches.
 11. Cell 23 archived the run to `MyDrive/midogcx_results/`.
 12. Update `PROJECT_STATUS.md` with the new numbers and copy the run to the local repo.
+
+---
+
+## 9. Second seed run (pilot_seed2)
+
+Purpose: one independent replicate of the `pilot_v2` experiment, to report seed
+variability separately from specimen variability. It trains a second source detector with
+seed 7 (tag `source_seed2`) and runs the same acquisition experiment on it (tag
+`pilot_seed2`). `pilot_v2` is not changed.
+
+### Settings
+
+- Runtime: **T4 GPU**.
+- Cell 14: leave `RETRAIN_BASELINE = False`; it only sets `BASELINE_UPDATES = 500`.
+- Cell 21: `RUN_SECOND_SEED = True` (already set in the notebook), `SEED2 = 7`,
+  `ALLOW_CPU_SEED2 = False`. Do not change anything else.
+- Do not run cells 15, 17 or 18 in this session. Cell 15 would select the new
+  `source_seed2` checkpoint, and cells 17 and 18 belong to `pilot_v2`.
+
+### Cells to run (in this order)
+
+| Cell | First line of the cell | What it does |
+|---|---|---|
+| 2 | `import shutil, subprocess, sys` | Shows the GPU. |
+| 3 | `# Colab already ships torch/torchvision (CUDA build) plus numpy, pandas, scipy,` | Sets `DEVICE`, `BATCH_SIZE`. |
+| 5 | `import glob, hashlib, os, shutil, subprocess, sys` | Mounts Drive, stages images, checks the code copy. |
+| 14 | `import glob, os` | Sets `BASELINE_UPDATES` (reuses the existing baseline). |
+| 21 | `# Independent replicate (report seed variability separately from specimen variability).` | Trains `source_seed2`, then runs `pilot_seed2`. |
+| 19 | `import glob, json, os` | Prints the table of the newest finished run. |
+| 23 | `import glob, os, shutil` | Archives the newest finished run to Drive `midogcx_results/`. |
+
+Cells 6 (`pytest -q`) and 12 (`prepare_regions.py --check`) are optional checks before
+the run.
+
+### What happens
+
+- Cell 21 reuses a finished `source_seed2` checkpoint if one exists. Otherwise it trains
+  it (500 updates, about 7 min on a T4) with the same out-of-memory retry at batch 2.
+- If a `pilot_seed2` run directory already exists, cell 21 passes `--resume`, so a stopped
+  run continues from its last finished step. With no such directory it starts a new run.
+- Expected cost: about 7 h on a T4, the same as `pilot_v2` (about 23–24 min per branch).
+- The run locks its own threshold on `source_calib` from its own calibration predictions.
+
+### What to check when it finishes
+
+Same 12 checks as §8, with `pilot_seed2` in place of `pilot_v2` and seed 7 in
+`config.json`. Compare the seed-2 table with the seed-1 table in `PROJECT_STATUS.md`:
+report the difference between seeds separately from the specimen confidence intervals.
+
+---
+
+## 10. Longer source baseline (pilot_v2 showed a weak source detector)
+
+On the `pilot_v2` run, `source_only` found 17 of 162 melanoma mitoses (recall 0.105,
+F1 0.167). On `source_calib` the best threshold (0.51) gave F1 0.316 with recall 0.25.
+The 500-update source detector is weak even on its own domain. A longer baseline is
+tried before running more seeds. The original `source_baseline` run is kept.
+
+### Settings in cell 26
+
+- `RUN_LONG_BASELINE = True`
+- `LONG_TAG = "source_baseline_long"`
+- `LONG_UPDATES = 4000`
+- `LONG_CHECKPOINT_EVERY = 250`
+- `LONG_EVAL_UPDATES = (1000, 2000, 3000, 4000)` (checkpoints scored for the length choice)
+- `LONG_BATCH_SIZE = 2` (same as the 500-update baseline, so only the length changes)
+- `ALLOW_CPU_LONG = False`
+
+### Cells to run (in this order, T4 GPU runtime)
+
+| Cell | First line of the cell | What it does |
+|---|---|---|
+| 2 | `import shutil, subprocess, sys` | Shows the GPU. |
+| 3 | `# Colab already ships torch/torchvision (CUDA build) plus numpy, pandas, scipy,` | Sets `DEVICE`. |
+| 5 | `import glob, hashlib, os, shutil, subprocess, sys` | Mounts Drive, stages images, checks the code copy. |
+| 26 | `# Longer source baseline: more updates, a survival checkpoint every 250 updates.` | Trains `source_baseline_long`, then selects the length. |
+
+Cells 6 (`pytest -q`) and 12 (`prepare_regions.py --check`) are optional checks. Do not
+run cells 15, 17, 18 or 21 in this session.
+
+### Upload first
+
+The new script `scripts/select_source_checkpoint.py` and the new cell 26 are part of this
+change, and the notebook manifest in cell 5 was regenerated for the new script. Copy
+`scripts/select_source_checkpoint.py` into the Drive copy of the project and upload
+`notebooks/colab_pipeline.ipynb`, or cell 5 stops with a manifest message.
+
+### How the training length is chosen
+
+`scripts/select_source_checkpoint.py --eval-updates 1000 2000 3000 4000` scores only
+the checkpoints at those updates (default 1000, 2000, 3000, 4000; change them with
+`--eval-updates` or `LONG_EVAL_UPDATES`). The survival checkpoints at every other 250
+updates stay on disk but are not scored. For each scored checkpoint the script works on
+the source-domain slides only:
+
+1. locks the threshold on the 5 `source_calib` specimens (pooled F1 sweep 0.05-0.99),
+2. scores the 8 `source_assess` specimens at that locked threshold.
+
+Among the checkpoints within 0.01 pooled F1 on `source_assess` of the best one, the
+checkpoint with the fewest updates wins. `target_assess` is never read, so the length
+is not chosen on the data the acquisition experiment is scored on. Results are written
+to `selection/selection.json` and `selection/selection.csv` in the run directory.
+After each checkpoint the script prints the time it took and an estimate for each
+remaining checkpoint.
+
+### Cost and output
+
+- 4000 updates at the measured 0.76 s/update: about 50 min on a T4.
+- Checkpoints: 16 files of about 145 MB, about 2.3 GB on the results disk, plus one
+  rolling `resume_state.pth` (optimizer moments, schedule position, epoch position and
+  RNG states, about 0.3 GB) while training runs. Cell 26 prints the free space first.
+  Lower `LONG_UPDATES` (for example 3000) if space is tight.
+- Resume: if the session stops, rerun cell 26. The cell finds `resume_state.pth` and
+  passes `--resume`; `train_detector.py` continues the same run directory from the last
+  survival checkpoint with the model weights, optimizer moments, update count (the
+  learning-rate schedule is a function of it), the epoch index list and position, and
+  the RNG states. The same `--set` values are required (config fingerprint check). A
+  finished run deletes `resume_state.pth` and writes `train_summary.json`.
+- The cell prints `selected update N: <path>`. That path is the checkpoint for the next
+experiment. Do not use cell 15's pick: it takes the newest `checkpoint.pth`, which is
+the final checkpoint and not necessarily the selected one.
+- Raw predictions for the 13 source slides are cached under `selection/`, so re-running
+the selection script skips finished checkpoints.
+
 
