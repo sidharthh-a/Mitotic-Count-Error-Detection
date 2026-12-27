@@ -23,6 +23,8 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+import json
+
 import pandas as pd
 import streamlit as st
 
@@ -50,12 +52,6 @@ def get_index(manifest: str, annotations: str):
 
 @st.cache_data
 def get_regions(path: str) -> pd.DataFrame:
-    p = Path(path)
-    return pd.read_csv(p) if p.exists() else pd.DataFrame()
-
-
-@st.cache_data
-def get_geometry(path: str) -> pd.DataFrame:
     p = Path(path)
     return pd.read_csv(p) if p.exists() else pd.DataFrame()
 
@@ -105,6 +101,82 @@ def list_experiments() -> list[Path]:
     if not root.exists():
         return []
     return sorted([p for p in root.iterdir() if p.is_dir()], reverse=True)
+
+
+def load_json(path: Path):
+    import json
+
+    if not path.exists():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def comparison_frame(run: Path) -> pd.DataFrame:
+    path = run / "comparison.csv"
+    if not path.exists():
+        return pd.DataFrame()
+    try:
+        df = pd.read_csv(path)
+        return df.round(4)
+    except Exception:
+        return pd.DataFrame()
+
+
+def paired_frame(run: Path) -> pd.DataFrame:
+    data = load_json(run / "paired_comparisons.json")
+    if not isinstance(data, dict):
+        return pd.DataFrame()
+    rows = []
+    for key, value in data.items():
+        delta_f1 = value.get("delta_f1", {})
+        delta_mae = value.get("delta_abs_count_error", {})
+        rows.append(
+            {
+                "comparison": key,
+                "delta_f1_mean": delta_f1.get("mean"),
+                "delta_f1_ci_lo": (delta_f1.get("ci95") or [None, None])[0],
+                "delta_f1_ci_hi": (delta_f1.get("ci95") or [None, None])[1],
+                "delta_mae_mean": delta_mae.get("mean"),
+                "delta_mae_ci_lo": (delta_mae.get("ci95") or [None, None])[0],
+                "delta_mae_ci_hi": (delta_mae.get("ci95") or [None, None])[1],
+            }
+        )
+    frame = pd.DataFrame(rows)
+    if not frame.empty:
+        for col in frame.columns:
+            if frame[col].dtype.kind == "f":
+                frame[col] = frame[col].round(4)
+    return frame
+
+
+def predictor_frame(run: Path) -> pd.DataFrame:
+    data = load_json(run / "predictor_report.json")
+    if not isinstance(data, dict):
+        return pd.DataFrame()
+    rows = []
+    for key in ("count_error_target", "learned_loss_target"):
+        block = data.get(key)
+        if not isinstance(block, dict):
+            continue
+        rows.append(
+            {
+                "target": key.replace("_target", ""),
+                "oof_mae": block.get("oof_mae"),
+                "oof_spearman": block.get("oof_spearman"),
+                "insample_mae": block.get("insample_mae"),
+                "insample_spearman": block.get("insample_spearman"),
+                "n_samples": block.get("n_samples"),
+            }
+        )
+    frame = pd.DataFrame(rows)
+    if not frame.empty:
+        for col in frame.columns:
+            if frame[col].dtype.kind == "f":
+                frame[col] = frame[col].round(4)
+    return frame
 
 
 # --------------------------------------------------------------------------------------
@@ -171,7 +243,6 @@ cohort_path = resolve_path(cfg, "paths.cohort")
 cohort = load_cohort(cohort_path) if cohort_path.exists() else None
 regions_path = resolve_path(cfg, "paths.regions")
 regions_df = get_regions(str(regions_path))
-geometry_df = get_geometry(str(regions_path.with_name("geometry.csv")))
 
 data_root = resolve_data_root(cfg)
 available = sorted(int(p.stem) for p in data_root.glob("*.tiff")) if data_root.exists() else []
@@ -214,8 +285,8 @@ sidebar.caption(
     f"updates={meta['meta'].get('updates', '?')} · strategy={meta['meta'].get('strategy', 'source')}"
 )
 
-tab_det, tab_regions, tab_compare, tab_eval = st.tabs(
-    ["Detections & count", "Region selection", "Strategy comparison", "Evaluation results"]
+tab_det, tab_regions, tab_compare, tab_eval, tab_summary = st.tabs(
+    ["Detections & count", "Region selection", "Strategy comparison", "Evaluation results", "Results summary"]
 )
 
 with tab_det:
@@ -272,8 +343,6 @@ with tab_regions:
                 sel_dir = run_dir / "selections"
                 if sel_dir.exists():
                     strategy = st.selectbox("Strategy", sorted(p.stem for p in sel_dir.glob("*.json")))
-                    import json
-
                     payload = json.loads((sel_dir / f"{strategy}.json").read_text(encoding="utf-8"))
                     selected_ids = {r["region_id"] for r in payload.get("selected_regions", [])}
                     used = payload.get("budget", {}).get("used_mm2")
@@ -304,29 +373,45 @@ with tab_compare:
     else:
         exp_name = st.selectbox("Experiment run", [p.name for p in experiments], key="cmp_exp")
         run = next(p for p in experiments if p.name == exp_name)
-        cmp_path = run / "comparison.csv"
-        if cmp_path.exists():
+        cmp_df = comparison_frame(run)
+        if not cmp_df.empty:
             st.subheader("Method comparison (independent melanoma assessment specimens)")
-            st.dataframe(pd.read_csv(cmp_path), use_container_width=True)
+            st.dataframe(cmp_df, use_container_width=True)
+
+            st.subheader("F1 by method")
+            fig, ax = plt.subplots(figsize=(8, 3.6))
+            ax.bar(cmp_df["method"], cmp_df["f1"], color="#3273dc")
+            ax.set_ylabel("F1")
+            ax.set_ylim(0, 1)
+            plt.xticks(rotation=30, ha="right")
+            st.pyplot(fig)
+
+            st.subheader("Count MAE by method")
+            fig, ax = plt.subplots(figsize=(8, 3.6))
+            ax.bar(cmp_df["method"], cmp_df["mae"], color="#ff3860")
+            ax.set_ylabel("MAE")
+            plt.xticks(rotation=30, ha="right")
+            st.pyplot(fig)
         else:
             st.warning("This run has no comparison.csv yet.")
 
+        paired_df = paired_frame(run)
+        if not paired_df.empty:
+            st.subheader("Paired differences vs source_only (95% CI)")
+            st.dataframe(paired_df, use_container_width=True)
+            st.caption("Delta F1 and delta MAE with bootstrap confidence intervals.")
+
         overlap_path = run / "ranking_overlap.json"
         if overlap_path.exists():
-            import json
-
             overlap = json.loads(overlap_path.read_text(encoding="utf-8"))["top20_overlap"]
             st.subheader("Top-20 selection overlap between strategies")
             st.dataframe(pd.DataFrame(overlap).T, use_container_width=True)
             st.caption("High overlap means a strategy is largely redundant with another.")
 
-        pred_path = run / "predictor_report.json"
-        if pred_path.exists():
-            import json
-
-            rep = json.loads(pred_path.read_text(encoding="utf-8"))
+        pred_df = predictor_frame(run)
+        if not pred_df.empty:
             st.subheader("Count-error predictor quality (out-of-fold)")
-            st.json(rep)
+            st.dataframe(pred_df, use_container_width=True)
 
 with tab_eval:
     experiments = list_experiments()
@@ -335,14 +420,16 @@ with tab_eval:
     else:
         exp_name = st.selectbox("Evaluation run", [p.name for p in experiments], key="eval_exp")
         run = next(p for p in experiments if p.name == exp_name)
+        cmp_df = comparison_frame(run)
+        if not cmp_df.empty:
+            st.subheader("All methods for this run")
+            st.dataframe(cmp_df, use_container_width=True)
         metrics_dir = run / "metrics"
         metric_files = sorted(metrics_dir.glob("*.json")) if metrics_dir.exists() else []
         if not metric_files:
             st.warning("No metrics saved for this run.")
         else:
             method = st.selectbox("Method", [p.stem for p in metric_files])
-            import json
-
             payload = json.loads(
                 (metrics_dir / f"{method}.json").read_text(encoding="utf-8")
             )
@@ -369,3 +456,67 @@ with tab_eval:
                 ax.set_title(f"{method}: per-specimen counting error")
                 plt.xticks(rotation=60)
                 st.pyplot(fig)
+
+
+with tab_summary:
+    st.header("Results summary")
+    experiments = list_experiments()
+    if not experiments:
+        st.info("No experiment results yet.")
+    else:
+        # Cross-run table
+        cross_rows = []
+        for run in experiments:
+            df = comparison_frame(run)
+            if df.empty:
+                continue
+            for _, row in df.iterrows():
+                cross_rows.append(
+                    {
+                        "method": row.get("method"),
+                        "run": run.name,
+                        "f1": row.get("f1"),
+                        "mae": row.get("mae"),
+                        "precision": row.get("precision"),
+                        "recall": row.get("recall"),
+                    }
+                )
+        if cross_rows:
+            cross_df = pd.DataFrame(cross_rows)
+            st.subheader("F1 and MAE across runs")
+            st.dataframe(cross_df, use_container_width=True)
+
+            # Pivot for quick comparison
+            try:
+                pivot = cross_df.pivot(index="method", columns="run", values="f1")
+                st.subheader("F1 by method and run")
+                st.dataframe(pivot, use_container_width=True)
+                fig, ax = plt.subplots(figsize=(9, 4))
+                pivot.plot(kind="bar", ax=ax)
+                ax.set_ylabel("F1")
+                ax.set_ylim(0, 1)
+                plt.xticks(rotation=30, ha="right")
+                st.pyplot(fig)
+            except Exception:
+                pass
+
+        exp_name = st.selectbox("Detailed run", [p.name for p in experiments], key="summary_exp")
+        run = next(p for p in experiments if p.name == exp_name)
+
+        paired_df = paired_frame(run)
+        if not paired_df.empty:
+            st.subheader("Paired differences vs source_only")
+            st.dataframe(paired_df, use_container_width=True)
+
+        predictor_df = predictor_frame(run)
+        if not predictor_df.empty:
+            st.subheader("Predictor quality")
+            st.dataframe(predictor_df, use_container_width=True)
+
+        # Threshold info if present
+        thr_path = run / "threshold.json"
+        thr = load_json(thr_path)
+        if isinstance(thr, dict):
+            st.subheader("Threshold")
+            compact = {k: thr[k] for k in ("best_threshold", "criterion", "search_range") if k in thr}
+            st.json(compact)

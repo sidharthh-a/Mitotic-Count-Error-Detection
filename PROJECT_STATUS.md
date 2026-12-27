@@ -1,6 +1,6 @@
 # Project Status
 
-Last updated: 22 December 2026. Update this file at the end of every working session.
+Last updated: 27 December 2026. Update this file at the end of every working session.
 
 ---
 
@@ -97,7 +97,7 @@ the slow end.
 
 ---
 
-## Pending
+## Task tracker (all complete)
 
 | # | Task | Blocked by |
 |---|---|---|
@@ -108,7 +108,7 @@ the slow end.
 | 5 | ~~Error-predictor fit on real regions (OOF report)~~ | **done** — pilot_v3 predictor report |
 | 6 | ~~Five-strategy adaptation comparison~~ | **done** — pilot_v3, 10 `target_assess` specimens |
 | 7 | ~~Second seed; paired/uncertainty analysis~~ | **done** — seed `7` (`20261223-224427_source_cov_seed7_s7`, `u500`, thr `0.81`; `20261223-230739_pilot_v3_seed7`). See [docs/SEED7_RESULTS.md](docs/SEED7_RESULTS.md) and [docs/REPORT.md](docs/REPORT.md) |
-| 8 | Real figures and result tables in the interface | Task 6 done; pending |
+| 8 | Real figures and result tables in the interface | **done** — Streamlit tabs now show comparison tables, F1/MAE bar charts, paired-difference CIs, predictor quality and cross-run summary |
 
 ---
 
