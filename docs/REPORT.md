@@ -573,7 +573,7 @@ Fast preview is about 4.0x faster. It is a preview only. It finds fewer detectio
 
 ## References
 
-No externally verified literature references are included in this submission. Earlier unverified reference lists were removed.
+The MIDOG++ author correction is included as a reference: doi:10.1038/s41597-024-03548-x. Other references are listed in README.md and were checked bibliographically, not reviewed in full.
 
 ---
 

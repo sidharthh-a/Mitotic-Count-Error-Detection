@@ -263,20 +263,21 @@ traced back to a stored artefact rather than a log line.
 
 ---
 
-## References (unverified)
+## References
 
-All references below are carried over from earlier repository drafts and have **not** been externally verified.
+All references below were checked bibliographically, not reviewed in full.
 
-1. **[unverified]** Liu, E. et al. *A deep active learning framework for mitotic figure detection with minimal
+1. Liu, E. et al. *A deep active learning framework for mitotic figure detection with minimal
    manual annotation and labelling.* Histopathology 87:536–547, 2025. doi:10.1111/his.15506
-2. **[unverified]** Tang, J. et al. *Open-Set Active Learning for Nucleus Detection From the Histopathological
+2. Tang, J. et al. *Open-Set Active Learning for Nucleus Detection From the Histopathological
    Images.* IEEE TMI 45(3):1062–1074, 2026. doi:10.1109/TMI.2025.3617073
-3. **[unverified]** Yoo, D., Kweon, I.S. *Learning Loss for Active Learning.* CVPR 2019, 93–102.
-4. **[unverified]** Aubreville, M. et al. *A comprehensive multi-domain dataset for mitotic figure detection.*
+3. Yoo, D., Kweon, I.S. *Learning Loss for Active Learning.* CVPR 2019, 93–102.
+4. Aubreville, M. et al. *A comprehensive multi-domain dataset for mitotic figure detection.*
    Scientific Data 10:484, 2023. doi:10.1038/s41597-023-02327-4
-5. **[unverified]** de Souza, C. *Metric discordance under MIDOG++ domain shift.* J Pathol Inform 22:100705,
+5. de Souza, C. *Metric discordance under MIDOG++ domain shift.* J Pathol Inform 22:100705,
    2026. doi:10.1016/j.jpi.2026.100705
-6. **[unverified]** Xu, S., Dong, H., Zhang, C. *Exploiting Highly Inconsistent Image Regions for Active
+6. Xu, S., Dong, H., Zhang, C. *Exploiting Highly Inconsistent Image Regions for Active
    Semi-Supervised Crowd Counting.* IEEE SPL 33:1346–1350, 2026. doi:10.1109/LSP.2026.3676320
-7. **[unverified]** Yang, C., Huang, L., Crowley, E.J. *Plug and Play Active Learning for Object Detection.*
+7. Yang, C., Huang, L., Crowley, E.J. *Plug and Play Active Learning for Object Detection.*
    CVPR 2024, 17784–17793.
+8. MIDOG++ Author Correction. doi:10.1038/s41597-024-03548-x
