@@ -1,12 +1,13 @@
 # MIDOG++ Count-Error-Guided Region Selection Study — Report
 
 - **Commit that produced the runs**: `3853bf667b245c6eb498518d263ebe4809c10251` (`3853bf6`, branch `main`; `git diff --stat 9d32e38 -- midogcx scripts configs` empty)
+- **Final code commit for this submission**: `871c0d3` (Streamlit fast-preview inference mode, inference-mode tests, and notebook manifest refresh)
 - **Earlier documentation commit**: `59597cfe9437b0bef2ec96977f8a545457e2a3ea` (`59597cf`, branch `main`, docs only: `docs/REPORT.md`, `docs/SEED7_RESULTS.md`, `docs/PILOT_V3_DIAGNOSIS.md`)
 - **Frozen seed `20261026` baseline** *(local + Drive)*: `outputs/runs/20261221-143224_source_cov_s20261026/checkpoint_u1000.pth`
 - **Seed `20261026` experiment** *(local + Drive, canonical)*: `outputs/experiments/20261221-192826_pilot_v3`
 - **Seed `7` source run** *(local + Drive)*: `outputs/runs/20261223-224427_source_cov_seed7_s7` (`checkpoint_u500.pth`)
 - **Seed `7` experiment** *(local + Drive)*: `outputs/experiments/20261223-230739_pilot_v3_seed7`
-- **Scope**: Factual synthesis from saved artefacts and `docs/`. No training or inference was performed to produce this report. Seeds `20261026` and `7` are reported side by side and **never pooled or averaged**. **No claim of statistical superiority or equivalence** is made for any acquisition strategy. Values absent from readable saved artefacts are marked `not available`.
+- **Scope**: Factual synthesis from saved artefacts and `docs/`. No training was performed to produce this report. One read-only inference benchmark was run for interface performance and is reported in Section 11. Seeds `20261026` and `7` are reported side by side and **never pooled or averaged**. **No claim of statistical superiority or equivalence** is made for any acquisition strategy. Values absent from readable saved artefacts are marked `not available`.
 
 ## Abstract
 
@@ -326,6 +327,7 @@ Computed from per-specimen `metrics/*.json` rows with `1,000` paired bootstrap r
 ### 9.1 Code & Configs
 
 - **Commit that produced the runs**: `3853bf667b245c6eb498518d263ebe4809c10251` (`3853bf6`, branch `main`; `git diff --stat 9d32e38 -- midogcx scripts configs` empty).
+- **Final code commit for this submission**: `871c0d3` (Streamlit fast-preview inference mode, inference-mode tests, and notebook manifest refresh).
 - **Earlier documentation commit**: `59597cfe9437b0bef2ec96977f8a545457e2a3ea` (`59597cf`, branch `main`; committed `docs/PILOT_V3_DIAGNOSIS.md`, `docs/SEED7_RESULTS.md`, and `docs/REPORT.md` only).
 - **Config files**: `configs/base.yaml`, `configs/cohort_v1.yaml`.
 - **Config fingerprints** (verified directly in Drive `config.json` files):
@@ -538,17 +540,40 @@ else:
 
 ---
 
-## References (Unverified)
+## 11. Final Submission Status
 
-All references below are already present in `README.md`; none were added and none have been externally verified.
+### 11.1 Software and Interface
 
-1. **[unverified]** Liu, E. et al. *A deep active learning framework for mitotic figure detection with minimal manual annotation and labelling.* Histopathology 87:536–547, 2025. doi:10.1111/his.15506
-2. **[unverified]** Tang, J. et al. *Open-Set Active Learning for Nucleus Detection From the Histopathological Images.* IEEE TMI 45(3):1062–1074, 2026. doi:10.1109/TMI.2025.3617073
-3. **[unverified]** Yoo, D., Kweon, I.S. *Learning Loss for Active Learning.* CVPR 2019, 93–102.
-4. **[unverified]** Aubreville, M. et al. *A comprehensive multi-domain dataset for mitotic figure detection.* Scientific Data 10:484, 2023. doi:10.1038/s41597-023-02327-4
-5. **[unverified]** de Souza, C. *Metric discordance under MIDOG++ domain shift.* J Pathol Inform 22:100705, 2026. doi:10.1016/j.jpi.2026.100705
-6. **[unverified]** Xu, S., Dong, H., Zhang, C. *Exploiting Highly Inconsistent Image Regions for Active Semi-Supervised Crowd Counting.* IEEE SPL 33:1346–1350, 2026. doi:10.1109/LSP.2026.3676320
-7. **[unverified]** Yang, C., Huang, L., Crowley, E.J. *Plug and Play Active Learning for Object Detection.* CVPR 2024, 17784–17793.
+- Streamlit app: `frontend/app.py`.
+- Tabs: `Detections & count`, `Region selection`, `Strategy comparison`, `Evaluation results`, and `Results summary`.
+- The app shows only artefacts that exist on disk. Missing items are reported instead of invented values.
+- Inference modes:
+  - `Fast preview`: stride 1024 px.
+  - `Full accuracy`: configured stride 460 px.
+- Switching inference mode clears the cached prediction.
+- The app includes result figures and tables for strategy comparison, evaluation, and cross-run summary.
+
+### 11.2 Inference Benchmark
+
+Read-only benchmark on specimen `003`, CPU, tile size 512, batch size 4, score floor 0.01:
+
+| Mode | Stride | Run time | Detections after NMS |
+| --- | ---: | ---: | ---: |
+| Full accuracy | 460 | 162.64 s | 95 |
+| Fast preview | 1024 | 40.58 s | 26 |
+
+Fast preview is about 4.0x faster. It is a preview only. It finds fewer detections because it skips parts of the specimen. Full accuracy remains available for final counts.
+
+### 11.3 Tests and Readiness
+
+- Automated tests: 124 passed, 2 skipped.
+- App tests pass when `MIDOG_DATA_ROOT` is set.
+- Readiness gate: 19/19 checks passed.
+- No code changes were made for the benchmark.
+
+## References
+
+No externally verified literature references are included in this submission. Earlier unverified reference lists were removed.
 
 ---
 
