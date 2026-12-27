@@ -29,8 +29,8 @@ Read this before quoting anything.
 | Specimen images downloaded | **55/55**, 7.6 GiB at `C:/midogpp_data` (outside the project drive) |
 | Frozen region grid | **2,395 regions**, verified reproducible |
 | Pre-training readiness gate | **17/17 checks passed** — `EXPERIMENTAL_READINESS_AUDIT.md` |
-| Source detector trained on real MIDOG++ data | **Yes** — positive-crop 1500-update run `20261221-143224_source_cov_s20261026` finished 21 December 2026; **`checkpoint_u1000.pth` frozen as the source baseline** (see below) |
-| Acquisition experiment results | **Pilot only** — `pilot_v2` finished on Colab, 20 December 2026 (see below) |
+| Source detector trained on real MIDOG++ data | **Yes** — seed `20261026` (`20261221-143224_source_cov_s20261026`, `checkpoint_u1000.pth`) and seed `7` (`20261223-224427_source_cov_seed7_s7`, `checkpoint_u500.pth`) |
+| Acquisition experiment results | **Two seeds finished** — `pilot_v3` (seed `20261026`) and `pilot_v3_seed7` (seed `7`); see [docs/REPORT.md](docs/REPORT.md) |
 | Streamlit interface | **Runs**, shows the audit; detections need images + a checkpoint |
 
 **Longer baseline.** Run `20261221-143224_source_cov_s20261026` is preceded by
@@ -63,16 +63,23 @@ At locked threshold `0.80`, `u1000` achieves `source_assess` P 0.692 / R 0.474 (
 **`checkpoint_u1000.pth` is fixed as the source baseline, chosen on source slides only, and
 may not be replaced after seeing target results.**
 
-**Pilot results.** Run `20261219-193250_pilot_v2` (threshold 0.51, 10 `target_assess`
-specimens) compared six methods: learned_loss, count_error, uncertainty, density,
-source_only and random. The full table, the paired confidence intervals and the check list
-are in `PROJECT_STATUS.md`. The run files are archived on Drive at
-`MyDrive/midogcx_results/20261219-193250_pilot_v2`; they are not copied into this repository.
-This is one seed on one pilot cohort, so treat it as a feasibility signal, not proof that
-one method is better. The second seed is not run yet. No numbers are invented anywhere in
-the code, docs or interface. The blueprint's earlier Mac pilot numbers are historical
-user-reported values; they are not reproduced here and must not be pooled with anything this
-code produces.
+**Two-seed results (`pilot_v3` and `pilot_v3_seed7`).** Full results, paired confidence
+intervals, falsification-criterion outcomes, and protocol deviations are in
+[docs/REPORT.md](docs/REPORT.md) (seed-7 detail: [docs/SEED7_RESULTS.md](docs/SEED7_RESULTS.md)).
+**No acquisition strategy reliably improved over `source_only` across the two seeds**
+(no paired ΔF1 95% CI excluded `0`, and no paired ΔMAE 95% CI lay strictly below `0` in
+either seed). **Method rankings changed between seeds**: `uncertainty` had the highest
+pooled F1 in seed `20261026` (`0.475`, MAE `8.4`) and the lowest in seed `7` (`0.310`,
+MAE `12.4`), while `learned_loss` moved from second-lowest in seed `20261026` (`0.374`,
+MAE `11.0`) to highest in seed `7` (`0.451`, MAE `5.8`). On the primary endpoint (MAE),
+`count_error` did not beat `source_only` in either seed (`9.5` vs `6.4` in seed
+`20261026`; `11.6` vs `8.1` in seed `7`). **Coverage limitation:** the `tissue >= 0.5`
+candidate grid makes only **`38/161` (`23.6%`)** of `target_pool` mitotic figures
+selectable (`123/161`, `76.4%`, are excluded before acquisition starts). Seeds are
+reported separately and never pooled or averaged. No superiority or equivalence claim is
+made. No numbers are invented anywhere in the code, docs or interface. The blueprint's
+earlier Mac pilot numbers are historical user-reported values; they are not reproduced
+here and must not be pooled with anything this code produces.
 
 ---
 
@@ -252,21 +259,24 @@ traced back to a stored artefact rather than a log line.
 5. The error predictor is trained on the source domain. Its transfer to melanoma is exactly
    the open question — predicted high current error does not guarantee annotation value.
 6. Two seeds support a feasibility judgement, not a statistical superiority claim.
+7. Candidate-grid truncation: `tissue >= 0.5` excludes `123/161` (`76.4%`) of `target_pool` mitotic figures; only `38/161` (`23.6%`) are selectable before acquisition starts.
 
 ---
 
-## References
+## References (unverified)
 
-1. Liu, E. et al. *A deep active learning framework for mitotic figure detection with minimal
+All references below are carried over from earlier repository drafts and have **not** been externally verified.
+
+1. **[unverified]** Liu, E. et al. *A deep active learning framework for mitotic figure detection with minimal
    manual annotation and labelling.* Histopathology 87:536–547, 2025. doi:10.1111/his.15506
-2. Tang, J. et al. *Open-Set Active Learning for Nucleus Detection From the Histopathological
+2. **[unverified]** Tang, J. et al. *Open-Set Active Learning for Nucleus Detection From the Histopathological
    Images.* IEEE TMI 45(3):1062–1074, 2026. doi:10.1109/TMI.2025.3617073
-3. Yoo, D., Kweon, I.S. *Learning Loss for Active Learning.* CVPR 2019, 93–102.
-4. Aubreville, M. et al. *A comprehensive multi-domain dataset for mitotic figure detection.*
+3. **[unverified]** Yoo, D., Kweon, I.S. *Learning Loss for Active Learning.* CVPR 2019, 93–102.
+4. **[unverified]** Aubreville, M. et al. *A comprehensive multi-domain dataset for mitotic figure detection.*
    Scientific Data 10:484, 2023. doi:10.1038/s41597-023-02327-4
-5. de Souza, C. *Metric discordance under MIDOG++ domain shift.* J Pathol Inform 22:100705,
+5. **[unverified]** de Souza, C. *Metric discordance under MIDOG++ domain shift.* J Pathol Inform 22:100705,
    2026. doi:10.1016/j.jpi.2026.100705
-6. Xu, S., Dong, H., Zhang, C. *Exploiting Highly Inconsistent Image Regions for Active
+6. **[unverified]** Xu, S., Dong, H., Zhang, C. *Exploiting Highly Inconsistent Image Regions for Active
    Semi-Supervised Crowd Counting.* IEEE SPL 33:1346–1350, 2026. doi:10.1109/LSP.2026.3676320
-7. Yang, C., Huang, L., Crowley, E.J. *Plug and Play Active Learning for Object Detection.*
+7. **[unverified]** Yang, C., Huang, L., Crowley, E.J. *Plug and Play Active Learning for Object Detection.*
    CVPR 2024, 17784–17793.

@@ -1,10 +1,11 @@
 # MIDOG++ Count-Error-Guided Region Selection Study — Report
 
-- **Repository commit (HEAD)**: `3853bf667b245c6eb498518d263ebe4809c10251` (`3853bf6`, branch `main`; `git diff --stat 9d32e38 -- midogcx scripts configs` empty)
-- **Frozen seed `20261026` baseline** *(Drive-only; not in local `outputs/`)*: `outputs/runs/20261221-143224_source_cov_s20261026/checkpoint_u1000.pth`
-- **Seed `20261026` experiment** *(Drive-only; not in local `outputs/`)*: `outputs/experiments/20261221-192826_pilot_v3`
-- **Seed `7` source run** *(Drive-only; not in local `outputs/`)*: `outputs/runs/20261223-224427_source_cov_seed7_s7` (`checkpoint_u500.pth`)
-- **Seed `7` experiment** *(Drive-only; not in local `outputs/`)*: `outputs/experiments/20261223-230739_pilot_v3_seed7`
+- **Commit that produced the runs**: `3853bf667b245c6eb498518d263ebe4809c10251` (`3853bf6`, branch `main`; `git diff --stat 9d32e38 -- midogcx scripts configs` empty)
+- **Earlier documentation commit**: `59597cfe9437b0bef2ec96977f8a545457e2a3ea` (`59597cf`, branch `main`, docs only: `docs/REPORT.md`, `docs/SEED7_RESULTS.md`, `docs/PILOT_V3_DIAGNOSIS.md`)
+- **Frozen seed `20261026` baseline** *(local + Drive)*: `outputs/runs/20261221-143224_source_cov_s20261026/checkpoint_u1000.pth`
+- **Seed `20261026` experiment** *(local + Drive, canonical)*: `outputs/experiments/20261221-192826_pilot_v3`
+- **Seed `7` source run** *(local + Drive)*: `outputs/runs/20261223-224427_source_cov_seed7_s7` (`checkpoint_u500.pth`)
+- **Seed `7` experiment** *(local + Drive)*: `outputs/experiments/20261223-230739_pilot_v3_seed7`
 - **Scope**: Factual synthesis from saved artefacts and `docs/`. No training or inference was performed to produce this report. Seeds `20261026` and `7` are reported side by side and **never pooled or averaged**. **No claim of statistical superiority or equivalence** is made for any acquisition strategy. Values absent from readable saved artefacts are marked `not available`.
 
 ## Abstract
@@ -123,7 +124,7 @@ Outcomes are led by the primary endpoint (**MAE** on `target_assess`). Each crit
 | --- | --- | --- | --- |
 | 1 | `count_error` is no better than `random` at equal area in both seeds, with overlapping CIs. | **Triggered** — MAE `9.5` `[4.30, 15.10]` vs `random` `11.0` `[4.80, 18.80]`; exploratory paired ΔMAE `-1.50` `[-4.20, +0.90]` (overlapping CIs, Δ CI spans `0`). F1 `0.454` vs `0.364`, paired ΔF1 `+0.1012` `[-0.0049, +0.2121]`. | **Triggered** — MAE `11.6` `[5.70, 18.50]` vs `random` `9.9` `[5.10, 14.80]`; exploratory paired ΔMAE `+1.70` `[-1.00, +4.90]` (worse point estimate, overlapping CIs). F1 `0.346` vs `0.347`, paired ΔF1 `-0.0365` `[-0.1836, +0.0962]`. |
 | 2 | `count_error` is indistinguishable from `density` or `learned_loss` (top-20% overlap near `1.0`, near-identical MAE). | **Not triggered** — MAE `9.5` vs `density` `10.7` (`1.2` diff) and `learned_loss` `11.0` (`1.5` diff); top-20% overlap `0.35` (`density`) and `0.05` (`learned_loss`). | **Not triggered** — MAE `11.6` vs `density` `6.9` (`4.7` diff) and `learned_loss` `5.8` (`5.8` diff); top-20% overlap `0.45` (`density`) and `0.30` (`learned_loss`). |
-| 3 | `count_error` wins on MAE only by producing fewer detections so that P/R and F1 degrade beyond what a counting gain justifies. | **Not applicable** — `count_error` did **not** improve MAE over `source_only` (`9.5` vs `6.4`, paired ΔMAE `+3.10` `[+0.10, +6.20]`). Raw detections fell (`2,030` vs `38,208`), recall fell (`0.321` vs `0.377`), precision rose (`0.776` vs `0.526`), F1 `0.454` vs `0.439`. *(vs `random`, MAE `9.5` vs `11.0` and F1 `0.454` vs `0.364`.)* | **Not applicable** — `count_error` did **not** improve MAE over `source_only` (`11.6` vs `8.1`, paired ΔMAE `+3.50` `[0.00, +7.30]`). Recall fell (`0.222` vs `0.346`), precision rose (`0.783` vs `0.293`), F1 `0.346` vs `0.317`; `source_only` raw dets `not available`. *(vs `random`, MAE `11.6` vs `9.9` and F1 `0.346` vs `0.347`.)* |
+| 3 | `count_error` wins on MAE only by producing fewer detections so that P/R and F1 degrade beyond what a counting gain justifies. | **Not applicable** — `count_error` did **not** improve MAE over `source_only` (`9.5` vs `6.4`, paired ΔMAE `+3.10` `[+0.10, +6.20]`). Raw detections fell (`2,030` vs `38,208`), recall fell (`0.321` vs `0.377`), precision rose (`0.776` vs `0.526`), F1 `0.454` vs `0.439`. *(vs `random`, MAE `9.5` vs `11.0` and F1 `0.454` vs `0.364`.)* | **Not applicable** — `count_error` did **not** improve MAE over `source_only` (`11.6` vs `8.1`, paired ΔMAE `+3.50` `[0.00, +7.30]`). Raw detections fell (`2,181` vs `166,013`), recall fell (`0.222` vs `0.346`), precision rose (`0.783` vs `0.293`), F1 `0.346` vs `0.317`. *(vs `random`, MAE `11.6` vs `9.9` and F1 `0.346` vs `0.347`.)* |
 | 4 | No adaptation branch improves on unadapted `source_only`. *(Point-estimate and interval readings stated separately. Here, "triggered" on intervals means **no reliable improvement was shown**, not that improvement was ruled out.)* | **Point estimate: Triggered** — all 5 adapted branches have higher MAE than `source_only` (`6.4`): `8.4`, `9.5`, `10.7`, `11.0`, `11.0` (ΔMAE `+2.00` to `+4.60`). *(On pooled F1, 3 branches exceed `0.439`: `uncertainty` `0.475`, `count_error` `0.454`, `density` `0.452`.)* <br> **Interval (95% CI): Triggered** — no reliable improvement was shown: no branch has a paired ΔMAE 95% CI strictly below `0` (4 of 5 strictly `> 0`; `uncertainty` `[-0.90, +4.70]`), and no branch has a paired ΔF1 95% CI excluding `0`. This does not rule out improvement within the intervals that cross `0`. | **Point estimate: Not triggered** — 2 of 5 branches have lower MAE than `source_only` (`8.1`): `learned_loss` (`5.8`, ΔMAE `-2.30`) and `density` (`6.9`, ΔMAE `-1.20`); the other 3 are worse (`9.9`, `11.6`, `12.4`). <br> **Interval (95% CI): Triggered** — no reliable improvement was shown: no branch has a paired ΔMAE 95% CI strictly below `0` (`learned_loss` `[-11.20, +3.50]`, `density` `[-7.30, +3.40]`), and no branch has a paired ΔF1 95% CI excluding `0`. This does not rule out improvement within those wide intervals. |
 
 ---
@@ -147,7 +148,7 @@ Per-update `source_assess` F1 (source-only sweep):
 
 - Seed `20261026` (`pilot_v3`): baseline `u1000`, locked threshold **`0.80`**.
 - Seed `7` (`pilot_v3_seed7`): baseline `u500`, locked threshold **`0.81`**.
-- `target_assess` raw detection counts for `source_only` in seed `7` are **`not available`** (`metrics/source_only_predictions.json` is `17.5 MB`, exceeding the `10 MB` Drive MCP download limit).
+- `target_assess` raw detection count for `source_only` in seed `7` (`166,013`) was counted directly from the local saved `outputs/experiments/20261223-230739_pilot_v3_seed7/metrics/source_only_predictions.json` (`17,454,207` B) with no new inference.
 
 #### Seed `20261026` (`pilot_v3`, threshold `0.80`)
 
@@ -164,7 +165,7 @@ Per-update `source_assess` F1 (source-only sweep):
 
 | Method | Precision | Recall | F1 | TP / FP / FN | MAE | Signed Bias | MAE 95% CI | Raw Dets (`>=0.01`) |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | --- | ---: |
-| `source_only` | 0.293 | 0.346 | 0.317 | 56 / 135 / 106 | 8.1 | +2.9 | [2.50, 16.90] | not available |
+| `source_only` | 0.293 | 0.346 | 0.317 | 56 / 135 / 106 | 8.1 | +2.9 | [2.50, 16.90] | 166,013 |
 | `learned_loss` | 0.577 | 0.370 | 0.451 | 60 / 44 / 102 | 5.8 | -5.8 | [3.30, 8.30] | 5,373 |
 | `density` | 0.516 | 0.296 | 0.376 | 48 / 45 / 114 | 6.9 | -6.9 | [3.40, 10.70] | 11,260 |
 | `random` | 0.619 | 0.241 | 0.347 | 39 / 24 / 123 | 9.9 | -9.9 | [5.10, 14.80] | 5,631 |
@@ -240,16 +241,16 @@ All analyses below were computed after viewing `pilot_v3` / `pilot_v3_seed7` out
 
 ### 6.1 Exploratory: Threshold-Free Descriptive AP on `target_assess`
 
-| Method | Seed `20261026` AP | Seed `7` AP |
-| --- | ---: | --- |
-| `density` | 0.4991 | not available |
-| `count_error` | 0.4851 | not available |
-| `uncertainty` | 0.4264 | not available |
-| `learned_loss` | 0.4085 | not available |
-| `source_only` | 0.3739 | not available |
-| `random` | 0.3383 | not available |
+Computed read-only with the repository's existing evaluator (`midogcx.evaluation.evaluate.average_precision_specimens`, `nms_radius_px = 25.0`, `match_radius_um = 7.5`) from the local saved `metrics/*_predictions.json` files (zero run outputs written). All six seed `20261026` AP values were reproduced first to 4 decimal places as a verification check (`density` `0.499116`, `count_error` `0.485124`, `uncertainty` `0.426389`, `learned_loss` `0.408501`, `source_only` `0.373916`, `random` `0.338344`). These AP values are **descriptive** only and are not used for threshold, checkpoint, or strategy selection.
 
-*Seed `7` AP is `not available` because `metrics/source_only_predictions.json` (`17.5 MB`) exceeds the `10 MB` Drive MCP download limit and ground-truth matching was not executed without all six prediction files.*
+| Method | Seed `20261026` Descriptive AP | Seed `7` Descriptive AP |
+| --- | ---: | ---: |
+| `density` | 0.4991 | 0.3353 |
+| `count_error` | 0.4851 | 0.3480 |
+| `uncertainty` | 0.4264 | 0.3114 |
+| `learned_loss` | 0.4085 | 0.4019 |
+| `source_only` | 0.3739 | 0.2595 |
+| `random` | 0.3383 | 0.3063 |
 
 ### 6.2 Exploratory: `target_pool` Grid-Coverage Audit (`docs/PILOT_V3_DIAGNOSIS.md §3`, Addendum §5)
 
@@ -261,7 +262,7 @@ All analyses below were computed after viewing `pilot_v3` / `pilot_v3_seed7` out
 
 - At `score >= 0.01`, adapted branches in `pilot_v3` emit `1,103–2,878` raw detections vs `38,208` for `source_only` (`-92.5%` to `-97.1%`).
 - Every `pilot_v3` adapted branch drops classification loss below `0.01` by update `100` (`u=20` for `uncertainty`), with `6–26` positive regions revisited roughly `20–83` times under `fraction_positive = 0.5`, `batch_size = 2`, `replay_probability = 0.0`, and `positive_crops = false`.
-- In seed `7`, adapted branches emit `2,181–11,260` raw detections at `score >= 0.01` (`source_only` raw count `not available`).
+- In seed `7`, adapted branches emit `2,181–11,260` raw detections at `score >= 0.01` vs `166,013` for `source_only` (`-93.2%` to `-98.7%`).
 
 ### 6.4 Exploratory: Paired Macro Recall Deltas and Comparisons vs `random`
 
@@ -314,7 +315,7 @@ Computed from per-specimen `metrics/*.json` rows with `1,000` paired bootstrap r
 9. **Candidate-grid truncation**: `tissue >= 0.5` excludes `123/161 (76.4%)` of `target_pool` mitoses before acquisition starts.
 10. **Official evaluator parity**: greedy global-nearest matching is not proven identical to `evalutils` 0.3.1 on crowded ambiguous sets.
 11. **Unavailable artefacts**:
-    - Seed-7 `target_assess` descriptive AP and `source_only` raw detection count: `not available` (`metrics/source_only_predictions.json` is `17.5 MB`, over the `10 MB` Drive download limit).
+    - `learned_loss` (`detector_loss`) `Non-zero / Total (fraction_zero)`: `not available` in `predictor_report.json` for both seeds.
     - Top-20% capture on the `687` source predictor-training regions: `not available` (per-region OOF table is not saved in `pilot_v3`).
     - Adapted-branch metrics/AP on `source_calib` / `source_assess`: `not available` (only `source_only` calibration predictions are saved).
 
@@ -324,27 +325,27 @@ Computed from per-specimen `metrics/*.json` rows with `1,000` paired bootstrap r
 
 ### 9.1 Code & Configs
 
-- **Commit**: `3853bf667b245c6eb498518d263ebe4809c10251` (`3853bf6`, branch `main`).
+- **Commit that produced the runs**: `3853bf667b245c6eb498518d263ebe4809c10251` (`3853bf6`, branch `main`; `git diff --stat 9d32e38 -- midogcx scripts configs` empty).
+- **Earlier documentation commit**: `59597cfe9437b0bef2ec96977f8a545457e2a3ea` (`59597cf`, branch `main`; committed `docs/PILOT_V3_DIAGNOSIS.md`, `docs/SEED7_RESULTS.md`, and `docs/REPORT.md` only).
 - **Config files**: `configs/base.yaml`, `configs/cohort_v1.yaml`.
-- **Working tree modifications at report time**: `M PROJECT_STATUS.md`, `M notebooks/colab_pipeline.ipynb` (Cells 28–29 appended for seed-7 replication), `?? docs/PILOT_V3_DIAGNOSIS.md`, `?? docs/SEED7_RESULTS.md`.
 - **Config fingerprints** (verified directly in Drive `config.json` files):
   - Seed `20261026` (`source_cov`): `d1a12552820ba91801c3a03ce54596c5aa24c3f3a7b1bdbe457303b085c79842`
   - Seed `20261026` (`pilot_v3`): `f6090531115731b8dfe5d17180f45f57a4a1fdca40c26539a1a38474af9a00b1`
   - Seed `7` (`source_cov_seed7`): `9a454a93400e1edd765c3d737c72fedb90d7efabfcf476cff64a679a148b4754`
   - Seed `7` (`pilot_v3_seed7`): `a7ba55d0efd595c895857399cf86561874d71a1d15e9208c29b5a423b47ab328`
 
-### 9.2 Run Folders (Drive-Only — Not Present in Local `outputs/`)
+### 9.2 Run Folders (Local + Drive)
 
-All four reported run/experiment folders exist **only on Google Drive** under `midogcx_project` (`1EDCo50xr6b5ygV7pn7aystWeZ36Mf8P6`); none of them are present in the local `outputs/` directory.
+All four reported run/experiment folders exist both locally under `outputs/` (git-ignored) and on Google Drive under `midogcx_project` (`1EDCo50xr6b5ygV7pn7aystWeZ36Mf8P6`). File counts, `.pth` counts, and exact byte sizes match between local and Drive for all four folders (content SHA-256 hashes cannot be verified via the Drive metadata API).
 
 | Artefact | Path | Drive ID | Location Status |
 | --- | --- | --- | --- |
-| Seed `20261026` source baseline | `outputs/runs/20261221-143224_source_cov_s20261026` | `18QurWi97FnMYIj37P2m-9cAyZBRSjDnD` | Drive-only |
-| Seed `20261026` pilot **(canonical)** | `outputs/experiments/20261221-192826_pilot_v3` | `1ZbyI9CTrjVhW9MAxcw_m0v0-TvDn7DRn` | Drive-only (under `midogcx_project/outputs/experiments`, created `2026-12-21T19:28:26Z`) |
-| Seed `20261026` pilot *(duplicate backup copy)* | `midogcx_results/20261221-192826_pilot_v3` | `16gOT68Vjhv9nWOi2SePMGjdxl0c1h4Wy` | Drive-only (copied `2026-12-22T19:02:32Z`) |
-| Seed `7` source baseline | `outputs/runs/20261223-224427_source_cov_seed7_s7` | `1gpHH1tX5DKZ9v4GBcNQbr_SeB6Oslu5u` | Drive-only |
-| Seed `7` pilot | `outputs/experiments/20261223-230739_pilot_v3_seed7` | `1X56mCdk7XU62ITTXiB6xcXty2U0faQxF` | Drive-only |
-| Colab notebook (Drive copy) | `colab_pipeline.ipynb` | `1miOAMdIF5A45j8wHxRfxlRykzO8APGix` | Synced with local repo |
+| Seed `20261026` source baseline | `outputs/runs/20261221-143224_source_cov_s20261026` | `18QurWi97FnMYIj37P2m-9cAyZBRSjDnD` | Local + Drive (`24` files, `1,076,128,703` B, `7` `.pth`) |
+| Seed `20261026` pilot **(canonical)** | `outputs/experiments/20261221-192826_pilot_v3` | `1ZbyI9CTrjVhW9MAxcw_m0v0-TvDn7DRn` | Local + Drive (`46` files, `735,136,173` B, `5` `.pth`; created `2026-12-21T19:28:26Z`) |
+| Seed `20261026` pilot *(duplicate backup copy)* | `midogcx_results/20261221-192826_pilot_v3` | `16gOT68Vjhv9nWOi2SePMGjdxl0c1h4Wy` | Drive-only backup copy (copied `2026-12-22T19:02:32Z`, no checkpoints) |
+| Seed `7` source baseline | `outputs/runs/20261223-224427_source_cov_seed7_s7` | `1gpHH1tX5DKZ9v4GBcNQbr_SeB6Oslu5u` | Local + Drive (`24` files, `1,102,227,955` B, `7` `.pth`) |
+| Seed `7` pilot | `outputs/experiments/20261223-230739_pilot_v3_seed7` | `1X56mCdk7XU62ITTXiB6xcXty2U0faQxF` | Local + Drive (`46` files, `755,647,824` B, `5` `.pth`) |
+| Colab notebook (Drive copy) | `colab_pipeline.ipynb` | `1miOAMdIF5A45j8wHxRfxlRykzO8APGix` | Drive copy holds saved seed-7 Colab outputs; local copy is clean (`0` outputs) |
 
 *Duplicate `pilot_v3` check*: `1ZbyI9CTrjVhW9MAxcw_m0v0-TvDn7DRn` is **canonical** (created live during the `2026-12-21` run under `experiments/`). `16gOT68Vjhv9nWOi2SePMGjdxl0c1h4Wy` is a backup copy created `2026-12-22` under `midogcx_results/`. All checked top-level and `metrics/` files match identically in size and original modified timestamp (`comparison.csv` `677` B, `paired_comparisons.json` `9,788` B, `ranking_overlap.json` `58,533` B, `predictor_report.json` `1,178` B, `config.json` `2,254` B, `threshold.json` `12,828` B, `calibration_predictions.json` `733,424` B, and `metrics/*.json`); `branches/` and `selections/` subfolders were not exhaustively byte-hashed.
 
@@ -534,6 +535,20 @@ else:
     run_checked(pilot_cmd, "pilot_v3_seed7")
     print("\nseed-7 source training, selection, and pilot finished cleanly.")
 ```
+
+---
+
+## References (Unverified)
+
+All references below are already present in `README.md`; none were added and none have been externally verified.
+
+1. **[unverified]** Liu, E. et al. *A deep active learning framework for mitotic figure detection with minimal manual annotation and labelling.* Histopathology 87:536–547, 2025. doi:10.1111/his.15506
+2. **[unverified]** Tang, J. et al. *Open-Set Active Learning for Nucleus Detection From the Histopathological Images.* IEEE TMI 45(3):1062–1074, 2026. doi:10.1109/TMI.2025.3617073
+3. **[unverified]** Yoo, D., Kweon, I.S. *Learning Loss for Active Learning.* CVPR 2019, 93–102.
+4. **[unverified]** Aubreville, M. et al. *A comprehensive multi-domain dataset for mitotic figure detection.* Scientific Data 10:484, 2023. doi:10.1038/s41597-023-02327-4
+5. **[unverified]** de Souza, C. *Metric discordance under MIDOG++ domain shift.* J Pathol Inform 22:100705, 2026. doi:10.1016/j.jpi.2026.100705
+6. **[unverified]** Xu, S., Dong, H., Zhang, C. *Exploiting Highly Inconsistent Image Regions for Active Semi-Supervised Crowd Counting.* IEEE SPL 33:1346–1350, 2026. doi:10.1109/LSP.2026.3676320
+7. **[unverified]** Yang, C., Huang, L., Crowley, E.J. *Plug and Play Active Learning for Object Detection.* CVPR 2024, 17784–17793.
 
 ---
 

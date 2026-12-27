@@ -104,11 +104,11 @@ the slow end.
 | 1 | ~~Download the 55-specimen cohort~~ | **done** — 55/55 at `C:/midogpp_data` |
 | 2 | ~~`prepare_regions.py` on real data~~ | **done** — 2,395 regions, grid verified |
 | 3 | ~~Source detector training to a usable checkpoint~~ | **done** — positive-crop 1500-update run `20261221-143224_source_cov_s20261026`; `checkpoint_u1000.pth` frozen as the source baseline |
-| 4 | Threshold calibration + `source_only` control evaluated | Source baseline frozen; ready to run |
-| 5 | Error-predictor fit on real regions (OOF report) | Tasks 3–4 |
-| 6 | Five-strategy adaptation comparison | Tasks 3–5 |
-| 7 | Second seed; paired/uncertainty analysis | Task 6 |
-| 8 | Real figures and result tables in the interface | Task 6 |
+| 4 | ~~Threshold calibration + `source_only` control evaluated~~ | **done** — pilot_v3, threshold 0.80, `source_only` F1 0.439 |
+| 5 | ~~Error-predictor fit on real regions (OOF report)~~ | **done** — pilot_v3 predictor report |
+| 6 | ~~Five-strategy adaptation comparison~~ | **done** — pilot_v3, 10 `target_assess` specimens |
+| 7 | ~~Second seed; paired/uncertainty analysis~~ | **done** — seed `7` (`20261223-224427_source_cov_seed7_s7`, `u500`, thr `0.81`; `20261223-230739_pilot_v3_seed7`). See [docs/SEED7_RESULTS.md](docs/SEED7_RESULTS.md) and [docs/REPORT.md](docs/REPORT.md) |
+| 8 | Real figures and result tables in the interface | Task 6 done; pending |
 
 ---
 
@@ -276,6 +276,75 @@ AP 0.463.
 the best pooled F1 and AP. Recall and AP fall after 1000 updates.
 
 ## Experiment status
+
+**Frozen source baseline for seed `20261026` only:**
+`outputs/runs/20261221-143224_source_cov_s20261026/checkpoint_u1000.pth`.
+This checkpoint is fixed **for seed `20261026` only** (seed `7` uses its own source-selected checkpoint, `20261223-224427_source_cov_seed7_s7/checkpoint_u500.pth`). It was chosen on source slides only (`source_calib` threshold lock, `source_assess` selection; `target_assess` never read). Do not replace it after seeing target results.
+
+**Summary across both seeds (no pooling or averaging):**
+No acquisition strategy reliably improved over `source_only` across the two seeds (no paired ΔF1 95% CI excluded `0`, and no paired ΔMAE 95% CI lay strictly below `0` in either seed). Method rankings changed between seeds: for example, `uncertainty` had the highest F1 in seed `20261026` (`0.475`, MAE `8.4`) and the lowest in seed `7` (`0.310`, MAE `12.4`), while `learned_loss` moved from second-lowest in seed `20261026` (`0.374`, MAE `11.0`) to highest in seed `7` (`0.451`, MAE `5.8`). Full synthesis: [docs/REPORT.md](docs/REPORT.md).
+
+### Seed-7 replication (`pilot_v3_seed7`) — finished on Colab (27 December 2026)
+
+Source run `20261223-224427_source_cov_seed7_s7` (selected `checkpoint_u500.pth`, `source_assess` F1 `0.4898`, `source_calib` F1 `0.5490`, `raw_dets = 84,288`), pilot `outputs/experiments/20261223-230739_pilot_v3_seed7` (resumed once after interruption), 10 `target_assess` specimens (`162` GT), T4 GPU, config fingerprint `a7ba55d0…`, threshold `0.81` locked on `source_calib` (pooled F1, search `0.05–0.99`). Full breakdown: [docs/SEED7_RESULTS.md](docs/SEED7_RESULTS.md) and [docs/REPORT.md](docs/REPORT.md).
+
+| Method | Precision | Recall | F1 | TP | FP | FN | MAE | Bias | MAE 95% CI |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| learned_loss | 0.577 | 0.370 | 0.451 | 60 | 44 | 102 | 5.8 | −5.8 | [3.30, 8.30] |
+| density | 0.516 | 0.296 | 0.376 | 48 | 45 | 114 | 6.9 | −6.9 | [3.40, 10.70] |
+| random | 0.619 | 0.241 | 0.347 | 39 | 24 | 123 | 9.9 | −9.9 | [5.10, 14.80] |
+| count_error | 0.783 | 0.222 | 0.346 | 36 | 10 | 126 | 11.6 | −11.6 | [5.70, 18.50] |
+| source_only | 0.293 | 0.346 | 0.317 | 56 | 135 | 106 | 8.1 | +2.9 | [2.50, 16.90] |
+| uncertainty | 0.816 | 0.191 | 0.310 | 31 | 7 | 131 | 12.4 | −12.4 | [6.30, 19.30] |
+
+Paired differences vs `source_only` (10 specimens, 95% CI, 1,000 resamples):
+
+| Method | ΔF1 vs `source_only` | ΔMAE vs `source_only` |
+|---|---:|---:|
+| random | +0.0216 [−0.1572, +0.1776] | +1.80 [−4.00, +7.10] |
+| uncertainty | −0.0369 [−0.1369, +0.0711] | +4.30 [+0.40, +8.20] |
+| density | +0.0803 [−0.0304, +0.1988] | −1.20 [−7.30, +3.40] |
+| learned_loss | +0.1366 [−0.0186, +0.2789] | −2.30 [−11.20, +3.50] |
+| count_error | −0.0149 [−0.1343, +0.0866] | +3.50 [0.00, +7.30] |
+
+Error-predictor report (5-fold grouped CV, 687 regions, 12 specimens):
+`count_error` target OOF MAE `0.0626`, OOF Spearman `0.1106` (in-sample MAE `0.0448`,
+Spearman `0.2988`); `learned_loss` target OOF MAE `3.1495`, OOF Spearman `0.3174`
+(in-sample MAE `2.3918`, Spearman `0.5036`).
+
+### Count-error pilot v3 — finished on Colab (22 December 2026)
+
+Canonical run: `outputs/experiments/20261221-192826_pilot_v3` (Drive `midogcx_project/outputs/experiments/20261221-192826_pilot_v3`).
+Drive `midogcx_results/20261221-192826_pilot_v3` is a **backup copy** (no checkpoints).
+10 `target_assess` specimens, T4 GPU, config fingerprint `f6090531…`,
+checkpoint `checkpoint_u1000.pth` (frozen source baseline for seed `20261026` only),
+threshold 0.80 chosen on `source_calib` (pooled F1, search 0.05–0.99). All six methods,
+the paired comparisons and the predictor report are complete. See [docs/REPORT.md](docs/REPORT.md).
+
+| Method | Precision | Recall | F1 | TP | FP | FN | MAE | Bias | MAE 95% CI |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| uncertainty | 0.731 | 0.352 | **0.475** | 57 | 21 | 105 | 8.4 | −8.4 | [3.2, 15.0] |
+| count_error | 0.776 | 0.321 | 0.454 | 52 | 15 | 110 | 9.5 | −9.5 | [4.3, 15.1] |
+| density | 0.891 | 0.302 | 0.452 | 49 | 6 | 113 | 10.7 | −10.7 | [4.8, 17.6] |
+| source_only | 0.526 | 0.377 | 0.439 | 61 | 55 | 101 | 6.4 | −4.6 | [3.3, 10.8] |
+| learned_loss | 0.769 | 0.247 | 0.374 | 40 | 12 | 122 | 11.0 | −11.0 | [5.9, 16.3] |
+| random | 0.750 | 0.241 | 0.364 | 39 | 13 | 123 | 11.0 | −11.0 | [4.8, 18.8] |
+
+Paired differences vs `source_only` (10 specimens, 95% CI):
+
+| Method | ΔF1 vs `source_only` | ΔMAE vs `source_only` |
+|---|---:|---:|
+| uncertainty | +0.118 [−0.014, 0.269] | +2.0 [−0.9, 4.7] |
+| density | +0.104 [−0.051, 0.278] | +4.3 [1.0, 7.7] |
+| count_error | +0.099 [−0.048, 0.259] | +3.1 [0.1, 6.2] |
+| learned_loss | −0.036 [−0.112, 0.042] | +4.6 [1.5, 8.0] |
+| random | −0.002 [−0.161, 0.175] | +4.6 [1.1, 8.6] |
+
+Error-predictor report (5-fold grouped CV, 687 regions, 12 specimens):
+`count_error` target OOF MAE 0.050, OOF Spearman 0.234 (in-sample MAE 0.035,
+Spearman 0.309); `learned_loss` target OOF MAE 1.833, OOF Spearman 0.399
+(in-sample MAE 1.359, Spearman 0.464). Targets use out-of-sample predictions from a
+source detector that never saw these specimens in fitting.
 
 ### Count-error pilot v2 — finished on Colab (20 December 2026)
 
