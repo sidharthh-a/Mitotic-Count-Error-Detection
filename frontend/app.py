@@ -272,7 +272,16 @@ ckpt_path = str(PROJECT_ROOT / ckpt_choice)
 
 device = sidebar.selectbox("Device", ["cpu", "cuda"], index=0)
 tile = sidebar.slider("Tile size", 256, 1024, int(cfg["inference"]["tile_size"]), step=128)
-stride = sidebar.slider("Stride", 128, 1024, int(cfg["inference"]["stride"]), step=20)
+inference_mode = sidebar.selectbox(
+    "Inference mode", ["Fast preview", "Full accuracy"], index=0,
+    key="inference_mode",
+    on_change=lambda: st.session_state.pop("pred", None),
+    help="Fast preview uses a 1024 px stride for a quicker result. "
+         "Full accuracy uses the configured stride and is slower.",
+)
+full_stride = int(cfg["inference"]["stride"])
+stride = 1024 if inference_mode == "Fast preview" else full_stride
+st.session_state["stride"] = stride
 threshold = sidebar.slider("Score threshold", 0.05, 0.95, 0.5, step=0.01)
 show_gt = sidebar.checkbox("Show ground-truth annotations", value=True)
 
