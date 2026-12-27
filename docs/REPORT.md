@@ -7,7 +7,7 @@
 - **Seed `20261026` experiment** *(local + Drive, canonical)*: `outputs/experiments/20261221-192826_pilot_v3`
 - **Seed `7` source run** *(local + Drive)*: `outputs/runs/20261223-224427_source_cov_seed7_s7` (`checkpoint_u500.pth`)
 - **Seed `7` experiment** *(local + Drive)*: `outputs/experiments/20261223-230739_pilot_v3_seed7`
-- **Scope**: Factual synthesis from saved artefacts and `docs/`. No training was performed to produce this report. One read-only inference benchmark was run for interface performance and is reported in Section 11. Seeds `20261026` and `7` are reported side by side and **never pooled or averaged**. **No claim of statistical superiority or equivalence** is made for any acquisition strategy. Values absent from readable saved artefacts are marked `not available`.
+- **Scope**: Factual synthesis from saved artefacts and `docs/`. No training was performed to produce this report. One read-only inference benchmark was run for interface performance and is reported in Section 12. Seeds `20261026` and `7` are reported side by side and **never pooled or averaged**. **No claim of statistical superiority or equivalence** is made for any acquisition strategy. Values absent from readable saved artefacts are marked `not available`.
 
 ## Abstract
 
@@ -60,7 +60,7 @@ Under an equal annotated tissue-area budget (`20%` of candidate pool tissue area
 
 ---
 
-## Related work
+## 3. Related Work
 MIDOG++ provides 503 specimens from seven tumour types with 11,937 labelled
 mitotic figures [4, 8] and is the data source for this study. A
 leave-one-domain-out audit of MIDOG++ reported that accuracy, calibration and
@@ -84,21 +84,21 @@ adapting a breast-trained detector to melanoma.
 
 ---
 
-## 3. Methods
+## 4. Methods
 
-### 3.1 Detector Architecture and Class Convention
+### 4.1 Detector Architecture and Class Convention
 
 - Model: `torchvision` `retinanet_resnet50_fpn_v2` (`362` state tensors, `36.4 M` parameters, `170` trainable with `trainable_backbone_layers = 3`).
 - Initialisation: COCO weights for backbone, FPN, and box head; classification head (`cls_logits`) reinitialised for `num_classes = 2` (background `0`, mitotic figure `1`). Not MIDOG++ pretrained.
 - Annotations: MIDOG++ category `1` maps to label `1`; category `2` (`not mitotic figure`) is excluded as a foreground target.
 - Inference: `512×512` sliding window, stride `460` (`10%` overlap), batch size `4`, raw score floor `0.01`, thresholds applied offline.
 
-### 3.2 Candidate Regions and Equal-Area Budget
+### 4.2 Candidate Regions and Equal-Area Budget
 
 - Non-overlapping `512×512` grid with `tissue_px / (width * height) >= 0.5` (`midogcx/data/patches.py:76`). Physical tissue area uses per-specimen TIFF pixel spacing (`tissue_pixels × spacing_x_um × spacing_y_um`).
 - Acquisition budget: `20%` of `target_pool` total candidate tissue area = **`0.724015 mm²`**. Regions are admitted in descending rank order; a region that would exceed remaining budget is skipped and scanning continues.
 
-### 3.3 Five Acquisition Strategies
+### 4.3 Five Acquisition Strategies
 
 All strategies see only unlabelled information (detector outputs, region geometry, tissue mask):
 
@@ -112,12 +112,12 @@ An optional sixth rule (`scale_disagreement`) exists in code but is excluded fro
 
 - **Predictor fitting**: trained strictly on `error_training_roles = ["source_calib", "source_assess"]` (`687` regions across `12` slides; no `target_pool` or `target_assess` labels used). Hyperparameters (`configs/base.yaml`): `max_depth = 3`, `max_iter = 200`, `learning_rate = 0.05`, `min_samples_leaf = 20`, `l2_regularization = 1.0`, `n_splits = 5` (`GroupKFold` by specimen). `midogcx/models/error_predictor.py:161` hardcodes `random_state = 0` inside `RegionRegressor._new_model()`.
 
-### 3.4 Source Training and Target Adaptation
+### 4.4 Source Training and Target Adaptation
 
 - **Source baseline (`source_cov` / `source_cov_seed7`)**: `1,500` updates on `source_train` (745 grid regions + 178 jittered positive-centred `512×512` crops = `923` items, `202` positive items; `positive_crops = true`, `positive_crop_jitter_px = 128`), `batch_size = 2`, `lr_head = 5e-4`, `lr_backbone = 5e-5`, `weight_decay = 1e-4`, `warmup_updates = 50`, `fraction_positive = 0.5`, `grad_clip = 10.0`, `replay_probability = 0.0`, `checkpoint_every = 250`, `deterministic = true` (note: `source_cov/config.json` omits `training.deterministic`, while `source_cov/train_summary.json` records `"deterministic": true` in `train_config`).
 - **Target adaptation (all 5 branches per seed)**: reloaded fresh from the seed's frozen source checkpoint, `500` updates on the selected `target_pool` regions only, `batch_size = 2`, `lr_head = 5e-4`, `lr_backbone = 5e-5`, `warmup_updates = 50`, `weight_decay = 1e-4`, `grad_clip = 10.0`, `fraction_positive = 0.5`, `replay_probability = 0.0`, `positive_crops = false`. Linear warmup to update `50`, cosine decay to `0` at update `500`.
 
-### 3.5 Evaluation Pipeline (`docs/EVALUATION_PROTOCOL.md`)
+### 4.5 Evaluation Pipeline (`docs/EVALUATION_PROTOCOL.md`)
 
 Fixed order for every method:
 1. Strict `score > threshold` filter (threshold locked on `source_calib` pooled F1 over `[0.05, 0.99]`, step `0.01`).
@@ -125,13 +125,13 @@ Fixed order for every method:
 3. Deterministic greedy global-nearest one-to-one matching within `match_radius_um = 7.5` (physical spacing).
 4. Compute TP / FP / FN, predicted count `TP + FP`, GT count `TP + FN`, absolute count error `|N_pred − N_GT|`, signed bias `N_pred − N_GT`.
 
-Empty-case convention: Precision = Recall = F1 = `0.0` for zero-denominator cases. Headline `comparison.csv` reports **pooled** Precision / Recall / F1 and macro **MAE / Bias** across the `10` `target_assess` specimens (`162` GT mitotic figures). Paired comparisons in `paired_comparisons.json` report **macro per-specimen** mean differences with specimen-level bootstrap 95% CIs (`1,000` resamples in `configs/base.yaml` and saved outputs; `docs/EVALUATION_PROTOCOL.md` originally noted 2,000 for paired comparisons—see §7).
+Empty-case convention: Precision = Recall = F1 = `0.0` for zero-denominator cases. Headline `comparison.csv` reports **pooled** Precision / Recall / F1 and macro **MAE / Bias** across the `10` `target_assess` specimens (`162` GT mitotic figures). Paired comparisons in `paired_comparisons.json` report **macro per-specimen** mean differences with specimen-level bootstrap 95% CIs (`1,000` resamples in `configs/base.yaml` and saved outputs; `docs/EVALUATION_PROTOCOL.md` originally noted 2,000 for paired comparisons—see §8).
 
 ---
 
-## 4. Pre-Set Criteria
+## 5. Pre-Set Criteria
 
-### 4.1 Source Baseline Selection & Gate (`PROJECT_STATUS.md`, `notebooks/colab_pipeline.ipynb`)
+### 5.1 Source Baseline Selection & Gate (`PROJECT_STATUS.md`, `notebooks/colab_pipeline.ipynb`)
 
 Locked before running the acquisition experiment, using **source roles only** (`target_roles_used: []`):
 - Threshold locked on `source_calib` pooled F1 over `[0.05, 0.99]`, step `0.01`.
@@ -141,7 +141,7 @@ Locked before running the acquisition experiment, using **source roles only** (`
   - `source_calib` F1 `>= 0.366`
   - `source_assess` raw detections (score floor `0.01`) `>= 1,000`
 
-### 4.2 Falsification Criteria (`docs/METHODOLOGY.md §9`) and Outcomes per Seed
+### 5.2 Falsification Criteria (`docs/METHODOLOGY.md §9`) and Outcomes per Seed
 
 Outcomes are led by the primary endpoint (**MAE** on `target_assess`). Each criterion is rated **triggered**, **not triggered**, or **not applicable** separately per seed.
 
@@ -154,9 +154,9 @@ Outcomes are led by the primary endpoint (**MAE** on `target_assess`). Each crit
 
 ---
 
-## 5. Results (Seeds `20261026` and `7` Side by Side — Never Averaged)
+## 6. Results (Seeds `20261026` and `7` Side by Side — Never Averaged)
 
-### 5.1 Source Baseline Selection (Source Roles Only)
+### 6.1 Source Baseline Selection (Source Roles Only)
 
 Both seeds passed all three gate criteria.
 
@@ -169,7 +169,7 @@ Per-update `source_assess` F1 (source-only sweep):
 - Seed `20261026`: `u250=0.495`, `u500=0.509`, `u750=0.375`, **`u1000=0.563`**, `u1250=0.432`, `u1500=0.419`.
 - Seed `7`: `u250=0.3864`, **`u500=0.4898`**, `u750=0.4742`, `u1000=0.4800`, `u1250=0.4889`, `u1500=0.4598`.
 
-### 5.2 Target Assessment Headline Results (`comparison.csv`, `n = 10` specimens, `162` GT)
+### 6.2 Target Assessment Headline Results (`comparison.csv`, `n = 10` specimens, `162` GT)
 
 - Seed `20261026` (`pilot_v3`): baseline `u1000`, locked threshold **`0.80`**.
 - Seed `7` (`pilot_v3_seed7`): baseline `u500`, locked threshold **`0.81`**.
@@ -197,7 +197,7 @@ Per-update `source_assess` F1 (source-only sweep):
 | `count_error` | 0.783 | 0.222 | 0.346 | 36 / 10 / 126 | 11.6 | -11.6 | [5.70, 18.50] | 2,181 |
 | `uncertainty` | 0.816 | 0.191 | 0.310 | 31 / 7 / 131 | 12.4 | -12.4 | [6.30, 19.30] | 2,922 |
 
-### 5.3 Paired Per-Specimen Comparisons vs `source_only` (`paired_comparisons.json`)
+### 6.3 Paired Per-Specimen Comparisons vs `source_only` (`paired_comparisons.json`)
 
 Macro per-specimen mean differences (`method − source_only`) across `10` `target_assess` specimens with `1,000` specimen-level bootstrap resamples:
 
@@ -211,7 +211,7 @@ Macro per-specimen mean differences (`method − source_only`) across `10` `targ
 
 *Direction note*: negative ΔMAE indicates lower absolute count error than `source_only`; negative ΔBias indicates stronger under-counting relative to `source_only`.
 
-### 5.4 Error-Predictor Diagnostics (`predictor_report.json`)
+### 6.4 Error-Predictor Diagnostics (`predictor_report.json`)
 
 Fitted on `687` source regions across `12` specimens (`source_calib` + `source_assess`, 5-fold `GroupKFold`, no `target_pool` labels):
 
@@ -231,7 +231,7 @@ Fitted on `687` source regions across `12` specimens (`source_calib` + `source_a
 
 *Note: exact unrounded seed `20261026` `learned_loss_target.insample_mae` verified in Drive `pilot_v3/predictor_report.json`: `1.3586191340049263`.*
 
-### 5.5 Selection Audit (`selections/*.json`, budget = `0.724015 mm²`)
+### 6.5 Selection Audit (`selections/*.json`, budget = `0.724015 mm²`)
 
 | Strategy | Regions (`s20261026` / `s7`) | Specimens of 12 (`s20261026` / `s7`) | Used Area mm² (`s20261026` / `s7`) | Positive Boxes (`s20261026` / `s7`) | Positive Regions (`s20261026` / `s7`) | Dominant Slide (`s20261026` / `s7`) |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -245,7 +245,7 @@ Key pairwise Jaccard overlaps of selected region IDs:
 - `uncertainty` vs `density`: **`0.7609`** (`70/92`, seed `20261026`) and **`0.7204`** (`67/93`, seed `7`).
 - `learned_loss` vs `count_error`: **`0.4264`** (`55/129`, seed `20261026`) and **`0.3723`** (`51/137`, seed `7`).
 
-### 5.6 Cross-Seed Pattern Summary (Descriptive Only)
+### 6.6 Cross-Seed Pattern Summary (Descriptive Only)
 
 - **Observed in both seeds**:
   - Every adapted branch raises pooled precision relative to `source_only` and yields a strictly negative ΔBias 95% CI vs `source_only` (stronger under-counting).
@@ -260,11 +260,11 @@ Key pairwise Jaccard overlaps of selected region IDs:
 
 ---
 
-## 6. Post-Hoc Analyses (**Exploratory Only**)
+## 7. Post-Hoc Analyses (**Exploratory Only**)
 
 All analyses below were computed after viewing `pilot_v3` / `pilot_v3_seed7` outputs and must **not** be used to select thresholds, checkpoints, or strategies.
 
-### 6.1 Exploratory: Threshold-Free Descriptive AP on `target_assess`
+### 7.1 Exploratory: Threshold-Free Descriptive AP on `target_assess`
 
 Computed read-only with the repository's existing evaluator (`midogcx.evaluation.evaluate.average_precision_specimens`, `nms_radius_px = 25.0`, `match_radius_um = 7.5`) from the local saved `metrics/*_predictions.json` files (zero run outputs written). All six seed `20261026` AP values were reproduced first to 4 decimal places as a verification check (`density` `0.499116`, `count_error` `0.485124`, `uncertainty` `0.426389`, `learned_loss` `0.408501`, `source_only` `0.373916`, `random` `0.338344`). These AP values are **descriptive** only and are not used for threshold, checkpoint, or strategy selection.
 
@@ -277,19 +277,19 @@ Computed read-only with the repository's existing evaluator (`midogcx.evaluation
 | `source_only` | 0.3739 | 0.2595 |
 | `random` | 0.3383 | 0.3063 |
 
-### 6.2 Exploratory: `target_pool` Grid-Coverage Audit (`docs/PILOT_V3_DIAGNOSIS.md §3`, Addendum §5)
+### 7.2 Exploratory: `target_pool` Grid-Coverage Audit (`docs/PILOT_V3_DIAGNOSIS.md §3`, Addendum §5)
 
 - Of `161` mitotic figures in `target_pool`, only **`38 / 161 (23.6%)`** across `37` positive regions lie inside the `468` candidate grid regions (`tissue >= 0.5`). The remaining **`123 / 161 (76.4%)`** are excluded before acquisition starts.
 - Slide `550` alone contains **`27 / 38 (71.1%)`** of all grid-covered `target_pool` mitoses, so strategies that select more slide `550` regions have access to a larger share of the grid-covered positives.
 - Cells with `tissue < 0.5` were never written to `data/splits/regions.csv` (min fraction `0.500000` across all `2,395` rows).
 
-### 6.3 Exploratory: Lower Raw Detection Counts & Near-Zero Adaptation Training Loss (Seed `20261026`)
+### 7.3 Exploratory: Lower Raw Detection Counts & Near-Zero Adaptation Training Loss (Seed `20261026`)
 
 - At `score >= 0.01`, adapted branches in `pilot_v3` emit `1,103–2,878` raw detections vs `38,208` for `source_only` (`-92.5%` to `-97.1%`).
 - Every `pilot_v3` adapted branch drops classification loss below `0.01` by update `100` (`u=20` for `uncertainty`), with `6–26` positive regions revisited roughly `20–83` times under `fraction_positive = 0.5`, `batch_size = 2`, `replay_probability = 0.0`, and `positive_crops = false`.
 - In seed `7`, adapted branches emit `2,181–11,260` raw detections at `score >= 0.01` vs `166,013` for `source_only` (`-93.2%` to `-98.7%`).
 
-### 6.4 Exploratory: Paired Macro Recall Deltas and Comparisons vs `random`
+### 7.4 Exploratory: Paired Macro Recall Deltas and Comparisons vs `random`
 
 Computed from per-specimen `metrics/*.json` rows with `1,000` paired bootstrap resamples (`seed = 20261026`):
 
@@ -304,9 +304,9 @@ Computed from per-specimen `metrics/*.json` rows with `1,000` paired bootstrap r
 
 ---
 
-## 7. Deviations and Resumes
+## 8. Deviations and Resumes
 
-### 7.1 Deliberate Protocol Deviations and Blindness Status
+### 8.1 Deliberate Protocol Deviations and Blindness Status
 
 **Non-blindness disclosure**: Earlier exploratory pilot `target_assess` results existed before each protocol change, so `pilot_v3` and `pilot_v3_seed7` are **not fully blind** with respect to `target_assess`, even though neither change used `target_assess` labels or thresholds directly. Based on run and commit timestamps, the prior `target_assess` results that existed before each change were:
 - Before the **threshold-floor change** (`4094ce0`, `2026-11-25 10:55:32 +0530`): **`20261124-220803_pilot` only** (local files written `2026-11-25 10:26:59–10:27:29 +0530`; threshold `0.51`). `20261219-193250_pilot_v2` had **not** run yet.
@@ -318,7 +318,7 @@ Computed from per-specimen `metrics/*.json` rows with `1,000` paired bootstrap r
 4. **Bootstrap resample count**: `configs/base.yaml` and saved outputs use `1,000` resamples for paired comparisons (whereas `docs/EVALUATION_PROTOCOL.md` line 112 mentions `2,000`).
 5. **Earlier exploratory / superseded runs** (`PROJECT_STATUS.md`): `source_baseline` (`500` updates, `source_calib` F1 `0.316` / `source_assess` F1 `0.176`), `source_baseline_long` (`4,000` updates, selected `u3000`, F1 `0.216` / `0.118`), `pilot` (`20261124-220803_pilot`), and `pilot_v2` (`20261219-193250_pilot_v2`, stopped and resumed with `--resume`). A `n_splits` forwarding bug in `HistGradientBoostingRegressor` was fixed on 9 November 2026 (`tests/test_error_predictor.py`).
 
-### 7.2 Runs and Resumes in the Reported Pair
+### 8.2 Runs and Resumes in the Reported Pair
 
 - `20261223-224427_source_cov_seed7_s7`: single uninterrupted pass (`u1` → `u1500`; `train_summary.json` top-level `elapsed_s = 736.0s`, final logged `update = 1500` trace entry `731.2s`). Zero errors, zero resumes.
 - `20261223-230739_pilot_v3_seed7`:
@@ -327,7 +327,7 @@ Computed from per-specimen `metrics/*.json` rows with `1,000` paired bootstrap r
 
 ---
 
-## 8. Limitations
+## 9. Limitations
 
 1. **Confounded domain shift**: target melanoma specimens are single-origin (UMC Utrecht) and single-scanner (Hamamatsu XR). Tumour-type shift and acquisition shift cannot be separated.
 2. **Development data only**: all `55` specimens come from the official MIDOG++ training split; the official test split (`111` specimens) is untouched.
@@ -346,9 +346,9 @@ Computed from per-specimen `metrics/*.json` rows with `1,000` paired bootstrap r
 
 ---
 
-## 9. Reproducibility Details
+## 10. Reproducibility Details
 
-### 9.1 Code & Configs
+### 10.1 Code & Configs
 
 - **Commit that produced the runs**: `3853bf667b245c6eb498518d263ebe4809c10251` (`3853bf6`, branch `main`; `git diff --stat 9d32e38 -- midogcx scripts configs` empty).
 - **Final code commit for this submission**: `871c0d3` (Streamlit fast-preview inference mode, inference-mode tests, and notebook manifest refresh).
@@ -360,7 +360,7 @@ Computed from per-specimen `metrics/*.json` rows with `1,000` paired bootstrap r
   - Seed `7` (`source_cov_seed7`): `9a454a93400e1edd765c3d737c72fedb90d7efabfcf476cff64a679a148b4754`
   - Seed `7` (`pilot_v3_seed7`): `a7ba55d0efd595c895857399cf86561874d71a1d15e9208c29b5a423b47ab328`
 
-### 9.2 Run Folders (Local + Drive)
+### 10.2 Run Folders (Local + Drive)
 
 All four reported run/experiment folders exist both locally under `outputs/` (git-ignored) and on Google Drive under `midogcx_project` (`1EDCo50xr6b5ygV7pn7aystWeZ36Mf8P6`). File counts, `.pth` counts, and exact byte sizes match between local and Drive for all four folders (content SHA-256 hashes cannot be verified via the Drive metadata API).
 
@@ -375,7 +375,7 @@ All four reported run/experiment folders exist both locally under `outputs/` (gi
 
 *Duplicate `pilot_v3` check*: `1ZbyI9CTrjVhW9MAxcw_m0v0-TvDn7DRn` is **canonical** (created live during the `2026-12-21` run under `experiments/`). `16gOT68Vjhv9nWOi2SePMGjdxl0c1h4Wy` is a backup copy created `2026-12-22` under `midogcx_results/`. All checked top-level and `metrics/` files match identically in size and original modified timestamp (`comparison.csv` `677` B, `paired_comparisons.json` `9,788` B, `ranking_overlap.json` `58,533` B, `predictor_report.json` `1,178` B, `config.json` `2,254` B, `threshold.json` `12,828` B, `calibration_predictions.json` `733,424` B, and `metrics/*.json`); `branches/` and `selections/` subfolders were not exhaustively byte-hashed.
 
-### 9.3 Seed-7 Replication Cell (`notebooks/colab_pipeline.ipynb`, Cell 29)
+### 10.3 Seed-7 Replication Cell (`notebooks/colab_pipeline.ipynb`, Cell 29)
 
 ```python
 import json, subprocess, sys
@@ -564,7 +564,7 @@ else:
 
 ---
 
-## 10. Conclusion
+## 11. Conclusion
 
 On the primary endpoint (**specimen-level MAE** on `target_assess`), `count_error` did **not** reduce counting error relative to `source_only` in either seed: seed `20261026` MAE was **`9.5`** `[4.30, 15.10]` vs `source_only` **`6.4`** `[3.30, 10.80]` (paired ΔMAE **`+3.10`** `[+0.10, +6.20]`), and seed `7` MAE was **`11.6`** `[5.70, 18.50]` vs `source_only` **`8.1`** `[2.50, 16.90]` (paired ΔMAE **`+3.50`** `[0.00, +7.30]`). Relative to `random`, `count_error` MAE was `9.5` vs `11.0` (exploratory paired ΔMAE `-1.50` `[-4.20, +0.90]`) in seed `20261026` and `11.6` vs `9.9` (`+1.70` `[-1.00, +4.90]`) in seed `7`.
 
@@ -572,9 +572,9 @@ Across the four pre-set falsification criteria (`docs/METHODOLOGY.md §9`), **Cr
 
 ---
 
-## 11. Final Submission Status
+## 12. Final Submission Status
 
-### 11.1 Software and Interface
+### 12.1 Software and Interface
 
 - Streamlit app: `frontend/app.py`.
 - Tabs: `Detections & count`, `Region selection`, `Strategy comparison`, `Evaluation results`, and `Results summary`.
@@ -585,7 +585,7 @@ Across the four pre-set falsification criteria (`docs/METHODOLOGY.md §9`), **Cr
 - Switching inference mode clears the cached prediction.
 - The app includes result figures and tables for strategy comparison, evaluation, and cross-run summary.
 
-### 11.2 Inference Benchmark
+### 12.2 Inference Benchmark
 
 Read-only benchmark on specimen `003`, CPU, tile size 512, batch size 4, score floor 0.01:
 
@@ -596,13 +596,28 @@ Read-only benchmark on specimen `003`, CPU, tile size 512, batch size 4, score f
 
 Fast preview is about 4.0x faster. It is a preview only. It finds fewer detections because it skips parts of the specimen. Full accuracy remains available for final counts.
 
-### 11.3 Tests and Readiness
+### 12.3 Tests and Readiness
 
-- Automated tests: 124 passed, 2 skipped.
+- Automated tests: 124 passed, 5 skipped, 6 warnings (run without `MIDOG_DATA_ROOT` set in the shell).
 - App tests pass when `MIDOG_DATA_ROOT` is set.
-- Readiness gate: 19/19 checks passed.
+- Readiness gate: 17/17 checks passed (`outputs/logs/verify_readiness.log`, `outputs/logs/verify_readiness_fix.log`, `EXPERIMENTAL_READINESS_AUDIT.md`).
 - No code changes were made for the benchmark.
 
 ## References
 
-The MIDOG++ author correction is included as a reference: doi:10.1038/s41597-024-03548-x. Other references are listed in README.md and were checked bibliographically, not reviewed in full.
+All references below were checked bibliographically, not reviewed in full.
+
+1. Liu, E. et al. *A deep active learning framework for mitotic figure detection with minimal
+   manual annotation and labelling.* Histopathology 87:536–547, 2025. doi:10.1111/his.15506
+2. Tang, J. et al. *Open-Set Active Learning for Nucleus Detection From the Histopathological
+   Images.* IEEE TMI 45(3):1062–1074, 2026. doi:10.1109/TMI.2025.3617073
+3. Yoo, D., Kweon, I.S. *Learning Loss for Active Learning.* CVPR 2019, 93–102.
+4. Aubreville, M. et al. *A comprehensive multi-domain dataset for mitotic figure detection.*
+   Scientific Data 10:484, 2023. doi:10.1038/s41597-023-02327-4
+5. de Souza, C. *Metric discordance under MIDOG++ domain shift.* J Pathol Inform 22:100705,
+   2026. doi:10.1016/j.jpi.2026.100705
+6. Xu, S., Dong, H., Zhang, C. *Exploiting Highly Inconsistent Image Regions for Active
+   Semi-Supervised Crowd Counting.* IEEE SPL 33:1346–1350, 2026. doi:10.1109/LSP.2026.3676320
+7. Yang, C., Huang, L., Crowley, E.J. *Plug and Play Active Learning for Object Detection.*
+   CVPR 2024, 17784–17793.
+8. MIDOG++ Author Correction. doi:10.1038/s41597-024-03548-x
