@@ -13,8 +13,6 @@ outputs/checks/
 *.pkl
 *.part
 
-# Local tooling state, not part of the codebase
-
 # Caches
 __pycache__/
 *.py[cod]
