@@ -564,6 +564,14 @@ else:
 
 ---
 
+## 10. Conclusion
+
+On the primary endpoint (**specimen-level MAE** on `target_assess`), `count_error` did **not** reduce counting error relative to `source_only` in either seed: seed `20261026` MAE was **`9.5`** `[4.30, 15.10]` vs `source_only` **`6.4`** `[3.30, 10.80]` (paired ΔMAE **`+3.10`** `[+0.10, +6.20]`), and seed `7` MAE was **`11.6`** `[5.70, 18.50]` vs `source_only` **`8.1`** `[2.50, 16.90]` (paired ΔMAE **`+3.50`** `[0.00, +7.30]`). Relative to `random`, `count_error` MAE was `9.5` vs `11.0` (exploratory paired ΔMAE `-1.50` `[-4.20, +0.90]`) in seed `20261026` and `11.6` vs `9.9` (`+1.70` `[-1.00, +4.90]`) in seed `7`.
+
+Across the four pre-set falsification criteria (`docs/METHODOLOGY.md §9`), **Criterion 1** (`count_error` vs `random` with overlapping CIs) was **triggered in both seeds**, and **Criterion 4** (no adaptation branch improves on `source_only`) was **triggered on interval readings in both seeds** (meaning **no reliable improvement was shown**, not that improvement was ruled out) and on **MAE point estimates in seed `20261026`** (not triggered on MAE point estimates in seed `7`, where `learned_loss` reached `5.8` and `density` `6.9` vs `8.1`, with both paired 95% CIs spanning zero). **Criterion 2** was **not triggered** in either seed, and **Criterion 3** was **not applicable** in either seed because `count_error` did not improve MAE over `source_only`. Results come from two seeds on a small, single-origin, single-scanner development cohort that is **not fully blind** to prior pilot `target_assess` outputs, and support **no claim of statistical superiority or equivalence** for any acquisition strategy.
+
+---
+
 ## 11. Final Submission Status
 
 ### 11.1 Software and Interface
@@ -598,11 +606,3 @@ Fast preview is about 4.0x faster. It is a preview only. It finds fewer detectio
 ## References
 
 The MIDOG++ author correction is included as a reference: doi:10.1038/s41597-024-03548-x. Other references are listed in README.md and were checked bibliographically, not reviewed in full.
-
----
-
-## 10. Conclusion
-
-On the primary endpoint (**specimen-level MAE** on `target_assess`), `count_error` did **not** reduce counting error relative to `source_only` in either seed: seed `20261026` MAE was **`9.5`** `[4.30, 15.10]` vs `source_only` **`6.4`** `[3.30, 10.80]` (paired ΔMAE **`+3.10`** `[+0.10, +6.20]`), and seed `7` MAE was **`11.6`** `[5.70, 18.50]` vs `source_only` **`8.1`** `[2.50, 16.90]` (paired ΔMAE **`+3.50`** `[0.00, +7.30]`). Relative to `random`, `count_error` MAE was `9.5` vs `11.0` (exploratory paired ΔMAE `-1.50` `[-4.20, +0.90]`) in seed `20261026` and `11.6` vs `9.9` (`+1.70` `[-1.00, +4.90]`) in seed `7`.
-
-Across the four pre-set falsification criteria (`docs/METHODOLOGY.md §9`), **Criterion 1** (`count_error` vs `random` with overlapping CIs) was **triggered in both seeds**, and **Criterion 4** (no adaptation branch improves on `source_only`) was **triggered on interval readings in both seeds** (meaning **no reliable improvement was shown**, not that improvement was ruled out) and on **MAE point estimates in seed `20261026`** (not triggered on MAE point estimates in seed `7`, where `learned_loss` reached `5.8` and `density` `6.9` vs `8.1`, with both paired 95% CIs spanning zero). **Criterion 2** was **not triggered** in either seed, and **Criterion 3** was **not applicable** in either seed because `count_error` did not improve MAE over `source_only`. Results come from two seeds on a small, single-origin, single-scanner development cohort that is **not fully blind** to prior pilot `target_assess` outputs, and support **no claim of statistical superiority or equivalence** for any acquisition strategy.
