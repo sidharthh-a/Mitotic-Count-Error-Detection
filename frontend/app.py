@@ -544,13 +544,14 @@ with tab_eval:
             payload = json.loads(
                 (metrics_dir / f"{method}.json").read_text(encoding="utf-8")
             )
+            seed_label = _seed_label(run)
             pooled = payload.get("pooled", {})
             counting = payload.get("counting", {})
             c1, c2, c3, c4 = st.columns(4)
-            c1.metric("F1", f"{pooled.get('f1', float('nan')):.3f}")
-            c2.metric("Precision", f"{pooled.get('precision', float('nan')):.3f}")
-            c3.metric("Recall", f"{pooled.get('recall', float('nan')):.3f}")
-            c4.metric("Count MAE", f"{counting.get('mae', float('nan')):.2f}")
+            c1.metric(f"F1 ({method}, {seed_label})", f"{pooled.get('f1', float('nan')):.3f}")
+            c2.metric(f"Precision ({method}, {seed_label})", f"{pooled.get('precision', float('nan')):.3f}")
+            c3.metric(f"Recall ({method}, {seed_label})", f"{pooled.get('recall', float('nan')):.3f}")
+            c4.metric(f"Count MAE ({method}, {seed_label})", f"{counting.get('mae', float('nan')):.2f}")
             st.caption(
                 "Counting error must be read with localisation: small count error can hide "
                 "large FP/FN cancellation."

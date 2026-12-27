@@ -60,6 +60,30 @@ Under an equal annotated tissue-area budget (`20%` of candidate pool tissue area
 
 ---
 
+## Related work
+MIDOG++ provides 503 specimens from seven tumour types with 11,937 labelled
+mitotic figures [4, 8] and is the data source for this study. A
+leave-one-domain-out audit of MIDOG++ reported that accuracy, calibration and
+count error can move in different directions under domain shift [5], which
+supports reporting counting and detection measures together.
+
+Active learning aims to spend a limited annotation budget on informative
+samples. Yoo and Kweon train a small module to predict the target network's
+loss on unlabelled inputs [3]; our learned-loss baseline is inspired by this
+idea but uses a separate region-level regressor. For object detection, PPAL
+combines uncertainty-based and diversity-based sampling [7].
+
+In pathology, active learning has been applied to mitotic figure detection
+and classification in glioblastoma [1] and to nucleus detection when
+unlabelled data contain unknown classes [2].
+
+In crowd counting, Xu et al. select regions whose predictions are
+inconsistent across image scales [6]. Our study instead asks whether predicted
+mitotic counting error is a useful criterion for choosing regions when
+adapting a breast-trained detector to melanoma.
+
+---
+
 ## 3. Methods
 
 ### 3.1 Detector Architecture and Class Convention
