@@ -18,13 +18,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import json
+
 import matplotlib
 
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
-import json
-
 import pandas as pd
 import streamlit as st
 
@@ -104,8 +104,6 @@ def list_experiments() -> list[Path]:
 
 
 def load_json(path: Path):
-    import json
-
     if not path.exists():
         return None
     try:
@@ -114,13 +112,19 @@ def load_json(path: Path):
         return None
 
 
+def _round_numeric(df: pd.DataFrame) -> pd.DataFrame:
+    for col in df.columns:
+        if df[col].dtype.kind == "f":
+            df[col] = df[col].round(4)
+    return df
+
+
 def comparison_frame(run: Path) -> pd.DataFrame:
     path = run / "comparison.csv"
     if not path.exists():
         return pd.DataFrame()
     try:
-        df = pd.read_csv(path)
-        return df.round(4)
+        return _round_numeric(pd.read_csv(path))
     except Exception:
         return pd.DataFrame()
 
@@ -145,11 +149,7 @@ def paired_frame(run: Path) -> pd.DataFrame:
             }
         )
     frame = pd.DataFrame(rows)
-    if not frame.empty:
-        for col in frame.columns:
-            if frame[col].dtype.kind == "f":
-                frame[col] = frame[col].round(4)
-    return frame
+    return _round_numeric(frame) if not frame.empty else frame
 
 
 def predictor_frame(run: Path) -> pd.DataFrame:
@@ -172,11 +172,7 @@ def predictor_frame(run: Path) -> pd.DataFrame:
             }
         )
     frame = pd.DataFrame(rows)
-    if not frame.empty:
-        for col in frame.columns:
-            if frame[col].dtype.kind == "f":
-                frame[col] = frame[col].round(4)
-    return frame
+    return _round_numeric(frame) if not frame.empty else frame
 
 
 # --------------------------------------------------------------------------------------
@@ -346,9 +342,10 @@ with tab_regions:
                     payload = json.loads((sel_dir / f"{strategy}.json").read_text(encoding="utf-8"))
                     selected_ids = {r["region_id"] for r in payload.get("selected_regions", [])}
                     used = payload.get("budget", {}).get("used_mm2")
+                    in_specimen = int(slide_regions["region_id"].isin(selected_ids).sum())
                     st.caption(
                         f"{len(selected_ids)} regions selected · {used:.3f} mm² tissue · "
-                        f"{sum(1 for _ in slide_regions[slide_regions['region_id'].isin(selected_ids)].itertuples())} in this specimen"
+                        f"{in_specimen} in this specimen"
                     )
             else:
                 st.info("No experiment run yet; showing the candidate pool only.")
