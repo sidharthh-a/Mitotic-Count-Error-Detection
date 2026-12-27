@@ -29,6 +29,64 @@ import pandas as pd
 import streamlit as st
 
 from midogcx.config import PROJECT_ROOT, load_config, resolve_path, resolve_specimen_path, resolve_data_root
+
+
+def _seed_label(path) -> str:
+    text = str(path).lower()
+    if "seed7" in text or "seed_7" in text or "_s7" in text:
+        return "seed 7"
+    if "20261026" in text or "pilot_v3" in text:
+        return "seed 20261026"
+    return "seed unknown"
+
+
+def _default_checkpoint_index(checkpoints) -> int:
+    target = "outputs/runs/20261221-143224_source_cov_s20261026/checkpoint_u1000.pth"
+    for index, path in enumerate(checkpoints):
+        if str(path.relative_to(PROJECT_ROOT)).replace("\\", "/") == target:
+            return index
+    return 0
+
+
+def _selection_threshold(ckpt_path: str):
+    """Read a saved source-selection threshold for the baseline run only."""
+    path = Path(ckpt_path)
+    selection_path = path.parent / "selection" / "selection.json"
+    if not selection_path.exists():
+        return None, None
+    try:
+        data = json.loads(selection_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, None
+    selected = data.get("selected", {})
+    selected_checkpoint = Path(str(selected.get("checkpoint", ""))).name
+    threshold = selected.get("threshold")
+    if selected_checkpoint and selected_checkpoint != path.name:
+        return None, None
+    if threshold is None:
+        return None, None
+    try:
+        return float(threshold), "selection/selection.json"
+    except (TypeError, ValueError):
+        return None, None
+
+def _default_experiment_index(experiments) -> int:
+    for index, path in enumerate(experiments):
+        if "20261221-192826_pilot_v3" in path.name and "seed7" not in path.name:
+            return index
+    return 0
+
+
+def _tile_count(height: int, width: int, tile: int, stride: int) -> int:
+    def _starts(length: int) -> int:
+        if length <= tile:
+            return 1
+        starts = list(range(0, length - tile + 1, stride))
+        if starts[-1] + tile < length:
+            starts.append(length - tile)
+        return len(starts)
+
+    return _starts(height) * _starts(width)
 from midogcx.data.images import read_geometry, read_rgb
 from midogcx.data.metadata import build_index
 from midogcx.data.splits import load_cohort
@@ -267,7 +325,13 @@ if not checkpoints:
     st.warning("Train a detector first: `python scripts/train_detector.py`.")
     st.stop()
 
-ckpt_choice = sidebar.selectbox("Checkpoint", [str(p.relative_to(PROJECT_ROOT)) for p in checkpoints])
+ckpt_options = [(path, f"{path.relative_to(PROJECT_ROOT)} ({_seed_label(path)})") for path in checkpoints]
+ckpt_labels = [label for _, label in ckpt_options]
+ckpt_label = sidebar.selectbox(
+    "Checkpoint", ckpt_labels, index=_default_checkpoint_index(checkpoints)
+)
+selected_ckpt = next(path for path, label in ckpt_options if label == ckpt_label)
+ckpt_choice = str(selected_ckpt.relative_to(PROJECT_ROOT))
 ckpt_path = str(PROJECT_ROOT / ckpt_choice)
 
 device = sidebar.selectbox("Device", ["cpu", "cuda"], index=0)
@@ -282,10 +346,31 @@ inference_mode = sidebar.selectbox(
 full_stride = int(cfg["inference"]["stride"])
 stride = 1024 if inference_mode == "Fast preview" else full_stride
 st.session_state["stride"] = stride
-threshold = sidebar.slider("Score threshold", 0.05, 0.95, 0.5, step=0.01)
-show_gt = sidebar.checkbox("Show ground-truth annotations", value=True)
+
+if inference_mode == "Full accuracy":
+    sidebar.warning(
+        "Full coverage reports a specimen count. On specimen 011 it took about 160 s on CPU."
+    )
 
 meta = read_checkpoint_meta(ckpt_path)
+locked_threshold = meta.get("meta", {}).get("threshold")
+threshold_source = "checkpoint metadata"
+if locked_threshold is None:
+    locked_threshold, threshold_source = _selection_threshold(ckpt_path)
+if locked_threshold is None:
+    default_threshold = 0.5
+    sidebar.caption("No locked threshold in this checkpoint metadata or selection artifact.")
+else:
+    default_threshold = float(locked_threshold)
+    sidebar.caption(f"Locked threshold from {threshold_source}: {default_threshold:.2f}")
+
+if "threshold" not in st.session_state or st.session_state.get("_threshold_ckpt") != ckpt_choice:
+    st.session_state["threshold"] = default_threshold
+    st.session_state["_threshold_ckpt"] = ckpt_choice
+threshold = sidebar.slider("Score threshold", 0.05, 0.95, step=0.01, key="threshold")
+
+show_gt = sidebar.checkbox("Show ground-truth annotations", value=True)
+
 sidebar.caption(
     f"updates={meta['meta'].get('updates', '?')} · strategy={meta['meta'].get('strategy', 'source')}"
 )
@@ -310,22 +395,36 @@ with tab_det:
         else:
             points, scores = pred
             keep = scores > threshold
+            if inference_mode == "Fast preview":
+                title = f"{slide_id:03d} · {geom.width}×{geom.height} px · partial preview"
+            else:
+                title = f"{slide_id:03d} · {geom.width}×{geom.height} px · threshold {threshold:.2f}"
             st.pyplot(draw_overlay(
                 rgb, factor,
                 index.positives(slide_id) if show_gt else None,
                 points[keep],
-                title=f"{slide_id:03d} · {geom.width}×{geom.height} px · threshold {threshold:.2f}",
+                title=title,
             ))
     with col2:
         st.subheader("Counts")
         if pred is not None:
             points, scores = pred
             kept = int((scores > threshold).sum())
-            gt = len(index.positives(slide_id))
-            st.metric("Predicted mitoses", kept)
-            st.metric("Ground-truth mitoses", gt)
-            st.metric("Absolute count error", abs(kept - gt))
-            st.caption("Raw detections after score filter; whole-specimen NMS applied.")
+            if inference_mode == "Fast preview":
+                st.metric("Partial preview detections", kept)
+                tiles_fast = _tile_count(geom.height, geom.width, tile, stride)
+                tiles_full = _tile_count(geom.height, geom.width, tile, full_stride)
+                area_fraction = tiles_fast * tile * tile / (geom.width * geom.height)
+                st.caption(
+                    f"Partial preview: {tiles_fast} of {tiles_full} tile positions, "
+                    f"about {area_fraction:.0%} of the image area. Not a specimen count."
+                )
+            else:
+                gt = len(index.positives(slide_id))
+                st.metric("Predicted mitoses", kept)
+                st.metric("Ground-truth mitoses", gt)
+                st.metric("Absolute count error", abs(kept - gt))
+                st.caption("Raw detections after score filter; whole-specimen NMS applied.")
         st.divider()
         st.caption(
             f"spacing {geom.spacing_x_um:.4f} µm/px ({geom.spacing_source})\n\n"
@@ -343,7 +442,9 @@ with tab_regions:
             experiments = list_experiments()
             selected_ids: set[str] = set()
             if experiments:
-                exp_name = st.selectbox("Experiment", [p.name for p in experiments])
+                exp_labels = [f"{p.name} ({_seed_label(p)})" for p in experiments]
+                exp_label = st.selectbox("Experiment", exp_labels, index=_default_experiment_index(experiments))
+                exp_name = experiments[exp_labels.index(exp_label)].name
                 run_dir = next(p for p in experiments if p.name == exp_name)
                 sel_dir = run_dir / "selections"
                 if sel_dir.exists():
@@ -377,7 +478,9 @@ with tab_compare:
     if not experiments:
         st.info("No experiment results yet. Run `scripts/run_acquisition_experiment.py` after training.")
     else:
-        exp_name = st.selectbox("Experiment run", [p.name for p in experiments], key="cmp_exp")
+        exp_labels = [f"{p.name} ({_seed_label(p)})" for p in experiments]
+        exp_label = st.selectbox("Experiment run", exp_labels, index=_default_experiment_index(experiments), key="cmp_exp")
+        exp_name = experiments[exp_labels.index(exp_label)].name
         run = next(p for p in experiments if p.name == exp_name)
         cmp_df = comparison_frame(run)
         if not cmp_df.empty:
@@ -424,7 +527,9 @@ with tab_eval:
     if not experiments:
         st.info("No evaluation results yet.")
     else:
-        exp_name = st.selectbox("Evaluation run", [p.name for p in experiments], key="eval_exp")
+        exp_labels = [f"{p.name} ({_seed_label(p)})" for p in experiments]
+        exp_label = st.selectbox("Evaluation run", exp_labels, index=_default_experiment_index(experiments), key="eval_exp")
+        exp_name = experiments[exp_labels.index(exp_label)].name
         run = next(p for p in experiments if p.name == exp_name)
         cmp_df = comparison_frame(run)
         if not cmp_df.empty:
@@ -506,7 +611,9 @@ with tab_summary:
             except Exception:
                 pass
 
-        exp_name = st.selectbox("Detailed run", [p.name for p in experiments], key="summary_exp")
+        exp_labels = [f"{p.name} ({_seed_label(p)})" for p in experiments]
+        exp_label = st.selectbox("Detailed run", exp_labels, index=_default_experiment_index(experiments), key="summary_exp")
+        exp_name = experiments[exp_labels.index(exp_label)].name
         run = next(p for p in experiments if p.name == exp_name)
 
         paired_df = paired_frame(run)

@@ -67,3 +67,49 @@ def test_inference_mode_clears_cached_prediction_and_sets_stride():
     at.run()
     assert not at.exception, at.exception
     assert at.session_state["stride"] == 1024
+
+@pytest.mark.skipif(_data_root() is None, reason="MIDOG_DATA_ROOT is not set or missing")
+def test_default_checkpoint_and_threshold():
+    at = AppTest.from_file(str(APP_PATH), default_timeout=60)
+    at.run()
+    assert not at.exception, at.exception
+
+    checkpoint_box = next(
+        box for box in at.sidebar.selectbox if box.label == "Checkpoint"
+    )
+    assert "checkpoint_u1000.pth" in checkpoint_box.value
+    assert "seed 20261026" in checkpoint_box.value
+    assert at.session_state["threshold"] == 0.8
+
+    threshold_slider = next(
+        slider for slider in at.sidebar.slider if slider.label == "Score threshold"
+    )
+    assert threshold_slider.value == 0.8
+
+
+@pytest.mark.skipif(_data_root() is None, reason="MIDOG_DATA_ROOT is not set or missing")
+def test_fast_preview_hides_specimen_count():
+    at = AppTest.from_file(str(APP_PATH), default_timeout=60)
+    at.session_state["pred"] = (np.zeros((0, 2)), np.array([], dtype=float))
+    at.run()
+    assert not at.exception, at.exception
+
+    labels = [metric.label for metric in at.metric]
+    assert "Partial preview detections" in labels
+    assert "Ground-truth mitoses" not in labels
+    assert "Absolute count error" not in labels
+    assert any("Not a specimen count" in str(caption.value) for caption in at.caption)
+
+
+@pytest.mark.skipif(_data_root() is None, reason="MIDOG_DATA_ROOT is not set or missing")
+def test_full_mode_reports_specimen_count():
+    at = AppTest.from_file(str(APP_PATH), default_timeout=60)
+    at.session_state["inference_mode"] = "Full accuracy"
+    at.session_state["pred"] = (np.zeros((0, 2)), np.array([], dtype=float))
+    at.run()
+    assert not at.exception, at.exception
+
+    labels = [metric.label for metric in at.metric]
+    assert "Predicted mitoses" in labels
+    assert "Ground-truth mitoses" in labels
+    assert "Absolute count error" in labels
