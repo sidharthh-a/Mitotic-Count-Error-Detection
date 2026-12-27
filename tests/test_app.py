@@ -15,12 +15,19 @@ from streamlit.testing.v1 import AppTest
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 APP_PATH = PROJECT_ROOT / "frontend" / "app.py"
-DATA_ROOT = Path(os.environ.get("MIDOG_DATA_ROOT", "C:/midogpp_data"))
+DATA_ROOT_ENV = "MIDOG_DATA_ROOT"
 
 
-@pytest.mark.skipif(not DATA_ROOT.exists(), reason="MIDOG specimen images not available")
+def _data_root() -> Path | None:
+    value = os.environ.get(DATA_ROOT_ENV)
+    if not value:
+        return None
+    path = Path(value)
+    return path if path.exists() else None
+
+
+@pytest.mark.skipif(_data_root() is None, reason="MIDOG_DATA_ROOT is not set or missing")
 def test_app_opens_every_tab_without_error():
-    os.environ.setdefault("MIDOG_DATA_ROOT", str(DATA_ROOT))
     at = AppTest.from_file(str(APP_PATH), default_timeout=60)
     at.run()
     assert not at.exception, at.exception
